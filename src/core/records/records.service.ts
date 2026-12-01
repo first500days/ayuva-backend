@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
@@ -13,6 +14,15 @@ import {
   consentTokenFor,
   recordTitle,
 } from './schemas/medical-record.schema';
+import {
+  VaultFolder,
+  VaultFolderDocument,
+} from './schemas/vault-folder.schema';
+import {
+  CreateVaultFolderDto,
+  UpdateVaultFolderDto,
+  VaultFolderResponseDto,
+} from './dto/vault-folder.dto';
 import {
   Appointment,
   AppointmentDocument,
@@ -94,6 +104,9 @@ export class RecordsService {
     private readonly userModel: Model<UserDocument>,
     private readonly storageService: StorageService,
     private readonly reminderQueueService: ReminderQueueService,
+    @Optional()
+    @InjectModel(VaultFolder.name)
+    private readonly folderModel?: Model<VaultFolderDocument>,
   ) {}
 
   async upload(
@@ -121,6 +134,9 @@ export class RecordsService {
     }
     if (options.appointmentId) {
       await this.getOwnedAppointmentOrThrow(userId, options.appointmentId);
+    }
+    if (options.folderId) {
+      await this.getOwnedFolderOrThrow(userId, options.folderId);
     }
 
     // A patient's own document: read its folder, date and provider from the
@@ -198,6 +214,9 @@ export class RecordsService {
       ...(options.appointmentId && {
         attachedAppointmentId: new Types.ObjectId(options.appointmentId),
       }),
+      ...(options.folderId && {
+        folderId: new Types.ObjectId(options.folderId),
+      }),
       ...(providerName && { providerName }),
       ...(detected?.procedureType && { procedureType: detected.procedureType.value }),
       ...(detected?.attendingPhysician && {
@@ -242,6 +261,15 @@ export class RecordsService {
     }
     if (filters.tag) {
       and.push({ tags: filters.tag.trim().toLowerCase() });
+    }
+    if (filters.folderId) {
+      if (filters.folderId === 'root') {
+        and.push({
+          $or: [{ folderId: null }, { folderId: { $exists: false } }],
+        });
+      } else if (Types.ObjectId.isValid(filters.folderId)) {
+        and.push({ folderId: new Types.ObjectId(filters.folderId) });
+      }
     }
     if (filters.q) {
       const re = buildSafeRegex(filters.q);
@@ -293,6 +321,14 @@ export class RecordsService {
       record.attendingPhysician = dto.attendingPhysician.trim() || undefined;
     }
     if (dto.type !== undefined) record.type = dto.type;
+    if (dto.folderId !== undefined) {
+      if (!dto.folderId) {
+        record.folderId = undefined;
+      } else {
+        await this.getOwnedFolderOrThrow(userId, dto.folderId);
+        record.folderId = new Types.ObjectId(dto.folderId);
+      }
+    }
     if (dto.tags !== undefined) record.tags = dto.tags;
     if (dto.providerName !== undefined) {
       record.providerName = dto.providerName.trim() || undefined;
@@ -588,6 +624,191 @@ export class RecordsService {
           : 'provider',
       derivedFromRecordId: record.derivedFromRecordId?.toString(),
       attachedAppointmentId: record.attachedAppointmentId?.toString(),
+      folderId: record.folderId?.toString() ?? null,
+    };
+  }
+
+  // ----- Custom Record Vault Folders -----
+
+  async listFolders(userId: string): Promise<VaultFolderResponseDto[]> {
+    if (!this.folderModel) return [];
+    const patientId = new Types.ObjectId(userId);
+    const [folders, recordCounts] = await Promise.all([
+      this.folderModel.find({ patientId }).sort({ name: 1 }).exec(),
+      this.recordModel
+        .aggregate<{ _id: Types.ObjectId; count: number }>([
+          { $match: { patientId, folderId: { $ne: null } } },
+          { $group: { _id: '$folderId', count: { $sum: 1 } } },
+        ])
+        .exec(),
+    ]);
+
+    const itemCountByFolder = new Map(
+      recordCounts.map((row) => [row._id.toString(), row.count]),
+    );
+    const childCountByFolder = new Map<string, number>();
+    for (const f of folders) {
+      if (f.parentFolderId) {
+        const pid = f.parentFolderId.toString();
+        childCountByFolder.set(pid, (childCountByFolder.get(pid) ?? 0) + 1);
+      }
+    }
+
+    return folders.map((f) =>
+      this.toFolderResponse(
+        f,
+        itemCountByFolder.get(f.id) ?? 0,
+        childCountByFolder.get(f.id) ?? 0,
+      ),
+    );
+  }
+
+  async createFolder(
+    userId: string,
+    dto: CreateVaultFolderDto,
+  ): Promise<VaultFolderResponseDto> {
+    if (!this.folderModel) {
+      throw new BadRequestException('Vault folders store unavailable');
+    }
+    const name = dto.name.trim();
+    if (!name) {
+      throw new BadRequestException('Folder name cannot be empty');
+    }
+    if (dto.parentFolderId) {
+      await this.getOwnedFolderOrThrow(userId, dto.parentFolderId);
+    }
+
+    const parentObjId = dto.parentFolderId
+      ? new Types.ObjectId(dto.parentFolderId)
+      : undefined;
+    const duplicate = await this.folderModel.findOne({
+      patientId: new Types.ObjectId(userId),
+      parentFolderId: parentObjId ?? null,
+      name: { $regex: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    });
+    if (duplicate) {
+      throw new BadRequestException('A folder with this name already exists here');
+    }
+
+    const created = await this.folderModel.create({
+      patientId: new Types.ObjectId(userId),
+      name,
+      ...(parentObjId && { parentFolderId: parentObjId }),
+      ...(dto.color && { color: dto.color }),
+    });
+    return this.toFolderResponse(created, 0, 0);
+  }
+
+  async updateFolder(
+    userId: string,
+    folderId: string,
+    dto: UpdateVaultFolderDto,
+  ): Promise<VaultFolderResponseDto> {
+    const folder = await this.getOwnedFolderOrThrow(userId, folderId);
+
+    if (dto.name !== undefined) {
+      const nextName = dto.name.trim();
+      if (!nextName) {
+        throw new BadRequestException('Folder name cannot be empty');
+      }
+      folder.name = nextName;
+    }
+
+    if (dto.parentFolderId !== undefined) {
+      if (!dto.parentFolderId) {
+        folder.parentFolderId = undefined;
+      } else {
+        if (dto.parentFolderId === folder.id) {
+          throw new BadRequestException('A folder cannot be inside itself');
+        }
+        await this.getOwnedFolderOrThrow(userId, dto.parentFolderId);
+        // Walk ancestors to guard against moving a folder into its own descendant.
+        let cursorId: string | undefined = dto.parentFolderId;
+        while (cursorId) {
+          if (cursorId === folder.id) {
+            throw new BadRequestException('Cannot move a folder inside its own subfolder');
+          }
+          const parent = await this.folderModel!
+            .findOne({ _id: cursorId, patientId: new Types.ObjectId(userId) })
+            .select('parentFolderId')
+            .lean()
+            .exec();
+          cursorId = parent?.parentFolderId?.toString();
+        }
+        folder.parentFolderId = new Types.ObjectId(dto.parentFolderId);
+      }
+    }
+
+    if (dto.color !== undefined) {
+      folder.color = dto.color || undefined;
+    }
+
+    await folder.save();
+    const [itemCount, subfolderCount] = await Promise.all([
+      this.recordModel.countDocuments({
+        patientId: new Types.ObjectId(userId),
+        folderId: folder._id,
+      }),
+      this.folderModel!.countDocuments({
+        patientId: new Types.ObjectId(userId),
+        parentFolderId: folder._id,
+      }),
+    ]);
+    return this.toFolderResponse(folder, itemCount, subfolderCount);
+  }
+
+  async deleteFolder(userId: string, folderId: string): Promise<void> {
+    const folder = await this.getOwnedFolderOrThrow(userId, folderId);
+    const patientId = new Types.ObjectId(userId);
+    // Safely unfile documents and move child folders up to parent so nothing is ever lost.
+    await Promise.all([
+      this.recordModel.updateMany(
+        { patientId, folderId: folder._id },
+        { $unset: { folderId: '' } },
+      ),
+      this.folderModel!.updateMany(
+        { patientId, parentFolderId: folder._id },
+        folder.parentFolderId
+          ? { $set: { parentFolderId: folder.parentFolderId } }
+          : { $unset: { parentFolderId: '' } },
+      ),
+      this.folderModel!.deleteOne({ _id: folder._id }),
+    ]);
+  }
+
+  private async getOwnedFolderOrThrow(
+    userId: string,
+    folderId: string,
+  ): Promise<VaultFolderDocument> {
+    if (!this.folderModel || !Types.ObjectId.isValid(folderId)) {
+      throw new NotFoundException('Folder not found');
+    }
+    const folder = await this.folderModel.findOne({
+      _id: folderId,
+      patientId: new Types.ObjectId(userId),
+    });
+    if (!folder) {
+      throw new NotFoundException('Folder not found');
+    }
+    return folder;
+  }
+
+  private toFolderResponse(
+    folder: VaultFolderDocument,
+    itemCount: number,
+    subfolderCount: number,
+  ): VaultFolderResponseDto {
+    const createdAt = (folder.createdAt ?? new Date()).toISOString();
+    const updatedAt = (folder.updatedAt ?? folder.createdAt ?? new Date()).toISOString();
+    return {
+      id: folder.id,
+      name: folder.name,
+      parentFolderId: folder.parentFolderId?.toString() ?? null,
+      color: folder.color,
+      itemCount,
+      subfolderCount,
+      createdAt,
+      updatedAt,
     };
   }
 }
