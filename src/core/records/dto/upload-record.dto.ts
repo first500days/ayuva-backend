@@ -71,6 +71,13 @@ export class UploadRecordDto {
   @IsMongoId()
   appointmentId?: string;
 
+  @ApiPropertyOptional({
+    description: 'Optional user-created Record Vault folder ID to save into',
+  })
+  @IsOptional()
+  @IsMongoId()
+  folderId?: string;
+
   @ApiPropertyOptional({ example: 'Dr. Mehta' })
   @IsOptional()
   @IsString()

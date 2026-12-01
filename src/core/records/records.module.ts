@@ -6,6 +6,10 @@ import {
   MedicalRecordSchema,
 } from './schemas/medical-record.schema';
 import {
+  VaultFolder,
+  VaultFolderSchema,
+} from './schemas/vault-folder.schema';
+import {
   Appointment,
   AppointmentSchema,
 } from '../appointments/schemas/appointment.schema';
@@ -43,6 +47,7 @@ import { NotificationsModule } from '../../notifications/notifications.module';
     NotificationsModule,
     MongooseModule.forFeature([
       { name: MedicalRecord.name, schema: MedicalRecordSchema },
+      { name: VaultFolder.name, schema: VaultFolderSchema },
       { name: Appointment.name, schema: AppointmentSchema },
       { name: ReportInterpretation.name, schema: ReportInterpretationSchema },
       { name: User.name, schema: UserSchema },

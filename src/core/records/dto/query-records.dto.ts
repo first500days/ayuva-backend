@@ -41,6 +41,14 @@ export class QueryRecordsDto {
   kind?: MedicalRecordKind;
 
   @ApiPropertyOptional({
+    description: 'Filter by custom VaultFolder ID, or "root" for unfiled documents',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  folderId?: string;
+
+  @ApiPropertyOptional({
     example: '2026-01-01',
     description: 'Clinical date from (inclusive)',
   })

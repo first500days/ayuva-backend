@@ -5,10 +5,12 @@ import {
   IsArray,
   IsDateString,
   IsEnum,
+  IsMongoId,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import {
   MedicalRecordType,
@@ -27,12 +29,21 @@ export class UpdateRecordDto {
 
   @ApiPropertyOptional({
     enum: MedicalRecordType,
-    description: 'Move to another folder',
+    description: 'Move to another system category',
   })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => normalizeRecordType(value))
   @IsEnum(MedicalRecordType)
   type?: MedicalRecordType;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Move document to a custom VaultFolder ID (or null/empty to unfile)',
+  })
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsMongoId()
+  folderId?: string | null;
 
   @ApiPropertyOptional({
     type: [String],

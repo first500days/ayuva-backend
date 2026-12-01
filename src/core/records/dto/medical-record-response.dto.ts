@@ -82,4 +82,10 @@ export class MedicalRecordResponseDto {
       'Appointment this record/interpretation was attached to, if any (FR-9.5)',
   })
   attachedAppointmentId?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'User-created Record Vault folder ID this record sits in',
+  })
+  folderId?: string | null;
 }

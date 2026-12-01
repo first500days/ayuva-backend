@@ -37,6 +37,11 @@ import { UploadRecordDto } from './dto/upload-record.dto';
 import { QueryRecordsDto } from './dto/query-records.dto';
 import { UpdateRecordDto } from './dto/update-record.dto';
 import { AttachAppointmentDto } from './dto/attach-appointment.dto';
+import {
+  CreateVaultFolderDto,
+  UpdateVaultFolderDto,
+  VaultFolderResponseDto,
+} from './dto/vault-folder.dto';
 import { MedicalRecordResponseDto } from './dto/medical-record-response.dto';
 import { MedicalRecordDetailResponseDto } from './dto/medical-record-detail-response.dto';
 import { MedicalRecordType } from './schemas/medical-record.schema';
@@ -75,6 +80,10 @@ export class RecordsController {
           enum: Object.values(MedicalRecordType),
           nullable: true,
         },
+        folderId: {
+          type: 'string',
+          nullable: true,
+        },
       },
       required: ['file'],
     },
@@ -107,6 +116,45 @@ export class RecordsController {
     @Query() query: QueryRecordsDto,
   ): Promise<MedicalRecordResponseDto[]> {
     return this.recordsService.findAll(user.sub, query);
+  }
+
+  // Declared before ':id' so the path isn't read as a record id.
+  @Get('folders')
+  @ApiOperation({ summary: 'List custom folders created by the patient in Record Vault' })
+  @ApiOkResponse({ type: [VaultFolderResponseDto] })
+  listFolders(@CurrentUser() user: JwtPayload): Promise<VaultFolderResponseDto[]> {
+    return this.recordsService.listFolders(user.sub);
+  }
+
+  @Post('folders')
+  @ApiOperation({ summary: 'Create a custom Record Vault folder' })
+  @ApiCreatedResponse({ type: VaultFolderResponseDto })
+  createFolder(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: CreateVaultFolderDto,
+  ): Promise<VaultFolderResponseDto> {
+    return this.recordsService.createFolder(user.sub, dto);
+  }
+
+  @Patch('folders/:folderId')
+  @ApiOperation({ summary: 'Rename, recolor, or move a custom Record Vault folder' })
+  @ApiOkResponse({ type: VaultFolderResponseDto })
+  updateFolder(
+    @CurrentUser() user: JwtPayload,
+    @Param('folderId') folderId: string,
+    @Body() dto: UpdateVaultFolderDto,
+  ): Promise<VaultFolderResponseDto> {
+    return this.recordsService.updateFolder(user.sub, folderId, dto);
+  }
+
+  @Delete('folders/:folderId')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Delete a custom folder (unfiles documents inside it safely)' })
+  deleteFolder(
+    @CurrentUser() user: JwtPayload,
+    @Param('folderId') folderId: string,
+  ): Promise<void> {
+    return this.recordsService.deleteFolder(user.sub, folderId);
   }
 
   // Declared before ':id' so the path isn't read as a record id.

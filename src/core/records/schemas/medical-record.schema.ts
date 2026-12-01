@@ -245,6 +245,10 @@ export class MedicalRecord {
   @Prop({ type: String, enum: MedicalRecordType, required: true, index: true })
   type: MedicalRecordType;
 
+  /** Optional user-created folder in the Record Vault. */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'VaultFolder', index: true })
+  folderId?: Types.ObjectId;
+
   @Prop({
     type: String,
     enum: MedicalRecordKind,
