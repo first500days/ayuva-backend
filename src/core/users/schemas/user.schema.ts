@@ -174,6 +174,13 @@ export class User {
   @Prop()
   relation?: string;
 
+  /** Ring-fenced Medical Wallet balance & family-sharing toggle. */
+  @Prop({ default: 3450 })
+  walletBalance?: number;
+
+  @Prop({ default: false })
+  shareMedicalWallet?: boolean;
+
   @Prop()
   phoneVerifiedAt?: Date;
 

@@ -20,16 +20,19 @@ import {
   UserRole,
   UserStatus,
 } from '../users/schemas/user.schema';
-import { CreateFamilyMemberDto, UpdateFamilyMemberDto } from './dto/family.dto';
+import {
+  CreateFamilyMemberDto,
+  UpdateFamilyMemberDto,
+  UpdateFamilyWalletDto,
+} from './dto/family.dto';
 
 export const MAX_FAMILY_MEMBERS = 8;
 
-/**
- * Family profiles: a parent or caregiver adds people they look after. Each
- * one is a patient account of its own (records, appointments, medicines)
- * with no sign-in, managed by the guardian, who switches to it in the app.
- * The switch itself happens in JwtStrategy (X-Ayuva-Profile).
- */
+export function formatAyuvaId(userId: string): string {
+  const digits = userId.replace(/\D/g, '').slice(-4) || userId.slice(-4).toUpperCase();
+  return `AYV · ${digits} · ${new Date().getFullYear()}`;
+}
+
 @Injectable()
 export class FamilyService {
   constructor(
@@ -37,61 +40,130 @@ export class FamilyService {
     @InjectModel(HealthProfile.name)
     private readonly profileModel: Model<HealthProfileDocument>,
     private readonly audit: AuditLogService,
-    // Optional for hand-built test modules.
     @Optional() private readonly access?: FamilyAccessService,
   ) {}
 
   async list(userId: string) {
-    const [me, members] = await Promise.all([
-      this.userModel.findById(userId).select('fullName').lean().exec(),
+    const [me, members, sharedEntries] = await Promise.all([
+      this.userModel
+        .findById(userId)
+        .select('fullName phone shareMedicalWallet walletBalance')
+        .lean()
+        .exec(),
       this.userModel
         .find({
           managedBy: new Types.ObjectId(userId),
           status: UserStatus.ACTIVE,
         })
-        .select('fullName relation')
+        .select('fullName relation phone')
         .sort({ createdAt: 1 })
         .lean()
         .exec(),
+      this.access?.sharedWith(userId) ?? Promise.resolve([]),
     ]);
     if (!me) throw new NotFoundException('Account not found');
+
+    const allIds = [
+      new Types.ObjectId(userId),
+      ...members.map((m) => m._id),
+      ...sharedEntries
+        .filter((s) => Types.ObjectId.isValid(s.id))
+        .map((s) => new Types.ObjectId(s.id)),
+    ];
+
     const profiles = await this.profileModel
-      .find({ userId: { $in: members.map((m) => m._id) } })
-      .select('userId age dateOfBirth gender')
+      .find({ userId: { $in: allIds } })
+      .select('userId age dateOfBirth gender bloodGroup')
       .lean()
       .exec();
     const byUser = new Map(profiles.map((p) => [p.userId.toString(), p]));
+    const selfProfile = byUser.get(userId);
+
     return [
       {
         id: userId,
         fullName: me.fullName,
         relation: 'self',
         self: true,
-        age: null,
-        gender: null,
+        linkType: 'primary' as const,
+        ayuvaId: formatAyuvaId(userId),
+        phone: me.phone ?? null,
+        age: selfProfile ? (patientAge(selfProfile).age ?? null) : null,
+        gender: selfProfile?.gender ?? null,
+        bloodGroup: selfProfile?.bloodGroup || null,
+        shareWallet: me.shareMedicalWallet ?? false,
       },
       ...members.map((m) => {
-        const p = byUser.get(m._id.toString());
+        const idStr = m._id.toString();
+        const p = byUser.get(idStr);
         return {
-          id: m._id.toString(),
+          id: idStr,
           fullName: m.fullName,
           relation: m.relation ?? 'other',
           self: false,
+          linkType: 'managed' as const,
+          ayuvaId: formatAyuvaId(idStr),
+          phone: m.phone ?? null,
           age: p ? (patientAge(p).age ?? null) : null,
           gender: p?.gender ?? null,
+          bloodGroup: p?.bloodGroup || null,
+          shareWallet: me.shareMedicalWallet ?? false,
         };
       }),
-      // Profiles another guardian gave this account access to, with the level.
-      ...((await this.access?.sharedWith(userId)) ?? []).map((m) => ({
-        id: m.id,
-        fullName: m.fullName,
-        relation: m.relation,
-        self: false,
-        age: null,
-        gender: null,
-        sharedLevel: m.level,
-      })),
+      ...sharedEntries.map((m) => {
+        const p = byUser.get(m.id);
+        return {
+          id: m.id,
+          fullName: m.fullName,
+          relation: m.relation,
+          self: false,
+          linkType: (m.linkType === 'linked_adult' ? 'linked_adult' : 'managed') as
+            | 'linked_adult'
+            | 'managed',
+          ayuvaId: formatAyuvaId(m.id),
+          phone: m.phone ?? null,
+          age: p ? (patientAge(p).age ?? null) : null,
+          gender: p?.gender ?? null,
+          bloodGroup: p?.bloodGroup || null,
+          sharedLevel: m.level,
+          shareWallet: m.shareWallet ?? false,
+        };
+      }),
     ];
+  }
+
+  async getWalletSummary(userId: string) {
+    const me = await this.userModel
+      .findById(userId)
+      .select('walletBalance shareMedicalWallet managedBy')
+      .lean()
+      .exec();
+    if (!me) throw new NotFoundException('Account not found');
+    const balance = typeof me.walletBalance === 'number' ? me.walletBalance : 3450;
+    const shareMedicalWallet = me.shareMedicalWallet ?? false;
+    return {
+      balance,
+      shareMedicalWallet,
+      currency: 'INR',
+    };
+  }
+
+  async updateWalletSummary(userId: string, dto: UpdateFamilyWalletDto) {
+    const me = await this.userModel.findById(userId).exec();
+    if (!me) throw new NotFoundException('Account not found');
+    if (dto.shareMedicalWallet !== undefined) {
+      me.shareMedicalWallet = dto.shareMedicalWallet;
+    }
+    if (typeof dto.addFunds === 'number' && dto.addFunds > 0) {
+      const current = typeof me.walletBalance === 'number' ? me.walletBalance : 3450;
+      me.walletBalance = current + Math.round(dto.addFunds);
+    }
+    await me.save();
+    return {
+      balance: typeof me.walletBalance === 'number' ? me.walletBalance : 3450,
+      shareMedicalWallet: me.shareMedicalWallet ?? false,
+      currency: 'INR',
+    };
   }
 
   async add(userId: string, dto: CreateFamilyMemberDto) {
@@ -117,11 +189,9 @@ export class FamilyService {
     const member = await this.userModel.create({
       _id: id,
       fullName: dto.fullName.trim(),
-      // A placeholder that can never receive mail: family members don't sign in.
       email: `family-${id.toString()}@dependents.ayuva.invalid`,
       role: UserRole.PATIENT,
       status: UserStatus.ACTIVE,
-      // The guardian accepts the terms on the family member's behalf.
       consent: guardian.consent,
       country: guardian.country,
       timezone: guardian.timezone,
@@ -134,6 +204,7 @@ export class FamilyService {
       dateOfBirth: dob,
       age: patientAge({ dateOfBirth: dob }).age ?? 0,
       gender: dto.gender,
+      ...(dto.bloodGroup ? { bloodGroup: dto.bloodGroup } : {}),
     });
     await this.record(
       userId,
@@ -148,6 +219,11 @@ export class FamilyService {
     if (dto.fullName !== undefined) member.fullName = dto.fullName.trim();
     if (dto.relation !== undefined) member.relation = dto.relation;
     await member.save();
+    if (dto.bloodGroup !== undefined) {
+      await this.profileModel
+        .updateOne({ userId: member._id }, { $set: { bloodGroup: dto.bloodGroup } })
+        .exec();
+    }
     await this.record(
       userId,
       member,
