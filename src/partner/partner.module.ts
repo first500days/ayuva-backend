@@ -286,6 +286,21 @@ import {
 } from './hospital/schemas/telemetry.schema';
 import { PartnerTelemetryService } from './hospital/partner-telemetry.service';
 import { PartnerTelemetryController } from './hospital/partner-telemetry.controller';
+import {
+  PartnerCaseEntry,
+  PartnerCaseEntrySchema,
+  PartnerConsent,
+  PartnerConsentSchema,
+  PartnerMedicineUse,
+  PartnerMedicineUseSchema,
+} from './hospital/schemas/case-file.schema';
+import { PartnerCaseFileService } from './hospital/partner-case-file.service';
+import { PartnerConsentsService } from './hospital/partner-consents.service';
+import {
+  PartnerCaseFileController,
+  PatientConsentsController,
+} from './hospital/partner-case-file.controller';
+import { PatientMedicinesService } from './clinical/patient-medicines.service';
 import { TelemetryIngestGateway } from './hospital/telemetry-ingest.gateway';
 import { PartnerLiveGateway } from './live/partner-live.gateway';
 
@@ -363,6 +378,9 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: Medication.name, schema: MedicationSchema },
       { name: PartnerMonitor.name, schema: PartnerMonitorSchema },
       { name: PartnerVital.name, schema: PartnerVitalSchema },
+      { name: PartnerCaseEntry.name, schema: PartnerCaseEntrySchema },
+      { name: PartnerMedicineUse.name, schema: PartnerMedicineUseSchema },
+      { name: PartnerConsent.name, schema: PartnerConsentSchema },
     ]),
   ],
   controllers: [
@@ -400,8 +418,13 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PublicTrendsController,
     PartnerDicomwebController,
     PartnerTelemetryController,
+    PartnerCaseFileController,
+    PatientConsentsController,
   ],
   providers: [
+    PartnerCaseFileService,
+    PartnerConsentsService,
+    PatientMedicinesService,
     PartnerContextService,
     PartnerPermGuard,
     PartnerAuthService,

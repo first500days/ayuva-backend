@@ -426,6 +426,13 @@ export class IssueStockDto {
   @MaxLength(80)
   patientName?: string;
 
+  @ApiPropertyOptional({
+    description: 'An inpatient it was used for: listed on their case file',
+  })
+  @IsOptional()
+  @IsMongoId()
+  admissionId?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)

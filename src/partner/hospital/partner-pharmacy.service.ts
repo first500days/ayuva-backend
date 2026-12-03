@@ -28,6 +28,11 @@ import {
   DispenseLine,
 } from './schemas/dispense.schema';
 import { PartnerStockService, TakenStock } from './partner-stock.service';
+import {
+  AdmissionDocument,
+  AdmissionStatus,
+  PartnerAdmission,
+} from './schemas/admission.schema';
 import { DispenseDto, PharmacyQueueQueryDto } from './dto/stores.dto';
 import { matchScore } from './medicine-match';
 import { usableQuantity } from './stock';
@@ -50,6 +55,8 @@ export class PartnerPharmacyService {
     private readonly dispenseModel: Model<DispenseDocument>,
     @InjectModel(StockItem.name)
     private readonly itemModel: Model<StockItemDocument>,
+    @InjectModel(PartnerAdmission.name)
+    private readonly admissionModel: Model<AdmissionDocument>,
     private readonly stock: PartnerStockService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
@@ -211,6 +218,15 @@ export class PartnerPharmacyService {
       };
     });
 
+    // An inpatient's medicines are listed on their case file.
+    const stay = await this.admissionModel
+      .findOne({
+        providerId: actor.provider._id,
+        patientId: rx.patientId,
+        status: AdmissionStatus.ADMITTED,
+      })
+      .select('_id')
+      .exec();
     let created: DispenseDocument;
     try {
       created = await this.dispenseModel.create({
@@ -220,6 +236,7 @@ export class PartnerPharmacyService {
         rxNumber: rx.rxNumber,
         patientId: rx.patientId,
         patientName: rx.patientName,
+        admissionId: stay?._id,
         lines,
         amount: Math.round(amount * 100) / 100,
         note: dto.note || undefined,

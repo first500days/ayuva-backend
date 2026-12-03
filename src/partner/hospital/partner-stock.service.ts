@@ -15,6 +15,11 @@ import { WHATSAPP_SENDER } from '../../notifications/sms/whatsapp-sender';
 import type { WhatsAppSender } from '../../notifications/sms/whatsapp-sender';
 import { PartnerActor } from '../rbac/partner-perm.guard';
 import {
+  AdmissionDocument,
+  AdmissionStatus,
+  PartnerAdmission,
+} from './schemas/admission.schema';
+import {
   reorderMessage,
   reorderRef,
   suggestedReorder,
@@ -68,6 +73,7 @@ export interface IssueContext {
   reason: Extract<StockReason, 'dispensed' | 'issued'>;
   ref?: StockRef;
   patientName?: string;
+  admissionId?: Types.ObjectId;
   note?: string;
 }
 
@@ -85,6 +91,8 @@ export class PartnerStockService {
     private readonly itemModel: Model<StockItemDocument>,
     @InjectModel(StockMove.name)
     private readonly moveModel: Model<StockMoveDocument>,
+    @InjectModel(PartnerAdmission.name)
+    private readonly admissionModel: Model<AdmissionDocument>,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
     @Inject(WHATSAPP_SENDER) private readonly whatsapp: WhatsAppSender,
@@ -553,6 +561,7 @@ export class PartnerStockService {
         ref: ctx.ref,
         serials: p.serials,
         patientName: ctx.patientName,
+        admissionId: ctx.admissionId,
         note: ctx.note,
         byMemberId: actor.member._id,
         byName: actor.member.fullName,
@@ -571,10 +580,19 @@ export class PartnerStockService {
     dto: IssueStockDto,
   ) {
     const item = await this.load(actor, store, id);
-    if (
-      (item.category === 'implant' || item.serialised) &&
-      !dto.patientName?.trim()
-    )
+    const stay = dto.admissionId
+      ? await this.admissionModel
+          .findOne({
+            _id: dto.admissionId,
+            providerId: actor.provider._id,
+            status: AdmissionStatus.ADMITTED,
+          })
+          .exec()
+      : null;
+    if (dto.admissionId && !stay)
+      throw new BadRequestException('That patient is not admitted here');
+    const patientName = stay?.patientName ?? dto.patientName?.trim();
+    if ((item.category === 'implant' || item.serialised) && !patientName)
       throw new BadRequestException(
         `Record the patient receiving ${item.name} — implants are traced to the patient`,
       );
@@ -586,7 +604,8 @@ export class PartnerStockService {
       await this.recordIssue(actor, store, taken, {
         reason: 'issued',
         ref: { type: dto.to.type, label: dto.to.label },
-        patientName: dto.patientName || undefined,
+        patientName: patientName || undefined,
+        admissionId: stay?._id,
         note: dto.note || undefined,
       });
     } catch (err) {

@@ -66,6 +66,10 @@ export class Dispense {
 
   @Prop({ required: true }) rxNumber: string;
 
+  // Set when the patient was an inpatient, so it's on their case file and ward bill.
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerAdmission' })
+  admissionId?: Types.ObjectId;
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User' }) patientId?: Types.ObjectId;
   @Prop({ required: true }) patientName: string;
 

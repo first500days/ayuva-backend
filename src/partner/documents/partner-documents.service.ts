@@ -26,6 +26,9 @@ import { ConsultationNoteDocument } from '../clinical/schemas/consultation-note.
 import { LabOrderDocument } from '../lab/schemas/lab-order.schema';
 import { LabResultDocument } from '../lab/schemas/lab-result.schema';
 import { AdmissionDocument } from '../hospital/schemas/admission.schema';
+import type { CaseFile } from '../hospital/partner-case-file.service';
+import type { ConsentDocument } from '../hospital/schemas/case-file.schema';
+import type { LisSampleDocument } from '../hospital/schemas/lis-sample.schema';
 import { ReferralDocument } from '../referrals/schemas/referral.schema';
 import {
   SKETCH_H,
@@ -74,9 +77,19 @@ const fmtDate = (d?: Date | null) =>
         timeZone: 'UTC',
       })
     : '—';
+/** Clock time where the provider is (SLOT_TIMEZONE), with the zone named: "3 Dec 2026, 10:00 IST". */
 const fmtDateTime = (d?: Date | null) =>
   d
-    ? `${fmtDate(d)}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })} UTC`
+    ? d.toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+        timeZoneName: 'short',
+        timeZone: process.env.SLOT_TIMEZONE ?? 'Asia/Kolkata',
+      })
     : '—';
 
 /**
@@ -474,6 +487,18 @@ export class PartnerDocumentsService {
         ],
         2,
       );
+    const outcome = DISCHARGE_NOTICE[a.dischargeType ?? ''];
+    if (outcome) {
+      pdf.text(outcome.title, {
+        size: 12,
+        font: 'bold',
+        color: [0.75, 0.2, 0.15],
+        gapAfter: 4,
+      });
+      pdf.text(outcome.text, { gapAfter: 8 });
+      if (a.dischargeSignedBy)
+        pdf.text(`Accepted by: ${a.dischargeSignedBy}`, { gapAfter: 8 });
+    }
     if (a.reason) pdf.heading('Reason for admission').text(a.reason);
     if (a.transfers.length) {
       pdf.heading('Ward transfers').table(
@@ -492,12 +517,277 @@ export class PartnerDocumentsService {
       );
     }
     if (a.dischargeNote) pdf.heading('Discharge notes').text(a.dischargeNote);
+    if (a.homeMedicines?.length)
+      pdf.heading('Medicines to take at home').table(
+        [
+          { header: 'Medicine', width: 0.34 },
+          { header: 'Dose', width: 0.14 },
+          { header: 'When', width: 0.18 },
+          { header: 'For', width: 0.12 },
+          { header: 'Instructions', width: 0.22 },
+        ],
+        a.homeMedicines.map((m) => [
+          m.name,
+          m.dosage,
+          m.frequency,
+          m.duration,
+          m.instructions ?? '',
+        ]),
+      );
     pdf.signature([
       a.attendingName ?? provider.name,
       `Discharged ${fmtDate(a.dischargedAt)}`,
     ]);
     return this.foot(pdf, provider)
       .footer('Issued by the treating hospital via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** The signed form as it was shown, with who signed, how and when. */
+  consentPdf(
+    c: ConsentDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: c.title }),
+      provider,
+      brand,
+      { label: 'Consent form', right: c.admissionNo },
+    )
+      .keyValues(
+        [
+          ['Patient', c.patientName],
+          ['Admission', c.admissionNo],
+          ...(c.procedure
+            ? ([['Procedure', c.procedure]] as [string, string][])
+            : []),
+          ['Asked by', c.requestedByName],
+        ],
+        2,
+      )
+      .heading(c.title);
+    for (const p of c.paragraphs) pdf.text(p, { gapAfter: 8 });
+    if (c.status === 'withdrawn')
+      pdf.text(`WITHDRAWN on ${fmtDateTime(c.decidedAt)}`, {
+        font: 'bold',
+        color: [0.75, 0.2, 0.15],
+      });
+    pdf.signature(
+      [
+        `${c.signerName ?? ''}${c.relationship && c.relationship !== 'self' ? ` (${c.relationship} of the patient)` : ''}`,
+        c.method === 'app'
+          ? 'Signed in the patient’s Ayuva app'
+          : 'Signed on the ward tablet',
+        ...(c.status === 'signed' ? [fmtDateTime(c.decidedAt)] : []),
+        ...(c.witnessName ? [`Witness: ${c.witnessName}`] : []),
+      ],
+      brand?.signature,
+    );
+    return pdf
+      .footer('Issued by the treating hospital via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** Every verified lab report of a hospital stay, for the patient. */
+  stayReportsPdf(
+    a: AdmissionDocument,
+    samples: LisSampleDocument[],
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: `Lab reports ${a.admissionNo}` }),
+      provider,
+      brand,
+      { label: 'Lab reports', right: a.admissionNo },
+    ).keyValues(
+      [
+        ['Patient', a.patientName],
+        ['Reports', String(samples.length)],
+        ['Admitted', fmtDateTime(a.admittedAt)],
+        ['Discharged', fmtDateTime(a.dischargedAt)],
+      ],
+      2,
+    );
+    for (const s of samples) {
+      pdf.heading(`${s.tests.join(', ')}`, 11);
+      pdf.text(
+        `${s.accessionNo} · collected ${fmtDateTime(s.collectedAt)} · verified ${fmtDateTime(s.verifiedAt)} by ${s.verifiedBy?.name ?? '—'}`,
+        { size: 8.5, color: pdf.colors.muted },
+      );
+      for (const e of s.entries)
+        if (e.kind === 'final' || e.kind === 'addendum')
+          pdf.text(e.kind === 'addendum' ? `Addendum: ${e.text}` : e.text);
+    }
+    return this.foot(pdf, provider)
+      .footer('Interpretation is for your doctor.')
+      .build();
+  }
+
+  /** The complete inpatient file: vitals, notes, medicines, lab reports and procedures, in order. */
+  caseFilePdf(
+    a: AdmissionDocument,
+    f: CaseFile,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: `Case file ${a.admissionNo}` }),
+      provider,
+      brand,
+      { label: 'Inpatient case file', right: a.admissionNo },
+    ).keyValues(
+      [
+        ['Patient', a.patientName],
+        [
+          'Age / gender',
+          [
+            a.age && `${a.age} y`,
+            a.gender && a.gender[0].toUpperCase() + a.gender.slice(1),
+          ]
+            .filter(Boolean)
+            .join(' · ') || '—',
+        ],
+        ['Ward / bed', `${a.wardName} / ${a.bedLabel}`],
+        ['Attending doctor', a.attendingName ?? '—'],
+        ['Admitted', fmtDateTime(a.admittedAt)],
+        [
+          'Discharged',
+          a.dischargedAt ? fmtDateTime(a.dischargedAt) : 'Still admitted',
+        ],
+        ['Allergies', f.allergies?.join(', ') || 'None recorded'],
+        ...(a.mlcDetails
+          ? ([['Medico-legal case', a.mlcDetails]] as [string, string][])
+          : []),
+      ],
+      2,
+    );
+    if (a.reason) pdf.heading('Reason for admission').text(a.reason);
+
+    const at = (iso: string) => fmtDateTime(new Date(iso));
+    pdf.heading('Vital signs');
+    if (f.vitals?.length)
+      pdf.table(
+        [
+          { header: 'Time', width: 0.28 },
+          { header: 'BP', width: 0.13 },
+          { header: 'Pulse', width: 0.1, align: 'right' },
+          { header: 'SpO2', width: 0.1, align: 'right' },
+          { header: 'Temp', width: 0.11, align: 'right' },
+          { header: 'Resp.', width: 0.1, align: 'right' },
+          { header: 'Recorded by', width: 0.18 },
+        ],
+        [...f.vitals]
+          .reverse()
+          .map((v) => [
+            at(v.at),
+            v.systolic ? `${v.systolic}/${v.diastolic ?? '–'}` : '',
+            v.hr === null ? '' : String(Math.round(v.hr)),
+            v.spo2 === null ? '' : `${Math.round(v.spo2)}%`,
+            v.tempC === null ? '' : `${v.tempC} °C`,
+            v.rr === null ? '' : String(Math.round(v.rr)),
+            v.byName ?? 'Monitor',
+          ]),
+      );
+    else pdf.text('None recorded.', { color: pdf.colors.muted });
+
+    const notes = [
+      ...(f.entries ?? []).map((e) => ({
+        at: e.at,
+        who: e.byName,
+        what: ENTRY_LABELS[e.kind] ?? e.kind,
+        text: [
+          e.title,
+          e.toName && `To ${e.toName}`,
+          e.text,
+          e.struck && `[Struck out by ${e.struck.byName}: ${e.struck.reason}]`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      })),
+      ...(f.notes ?? []).map((n) => ({
+        at: n.at,
+        who: n.authorName,
+        what: 'Consultation',
+        text: [n.complaint, n.assessment, n.plan].filter(Boolean).join('\n'),
+      })),
+    ].sort((x, y) => x.at.localeCompare(y.at));
+    pdf.heading('Rounds, notes, handovers and procedures');
+    if (!notes.length) pdf.text('None recorded.', { color: pdf.colors.muted });
+    for (const n of notes) {
+      pdf.text(`${at(n.at)} · ${n.what} · ${n.who}`, {
+        size: 8.5,
+        font: 'bold',
+        gapAfter: 2,
+      });
+      pdf.text(n.text, { gapAfter: 8 });
+    }
+    if (f.theatre?.length)
+      pdf.heading('Operations').table(
+        [
+          { header: 'When', width: 0.26 },
+          { header: 'Operation', width: 0.34 },
+          { header: 'Findings', width: 0.4 },
+        ],
+        f.theatre.map((c) => [
+          at(c.at),
+          c.procedureDone ?? c.procedure,
+          c.findings ?? '',
+        ]),
+      );
+
+    pdf.heading('Medicines and consumables issued');
+    if (f.medicines?.issued.length)
+      pdf.table(
+        [
+          { header: 'When', width: 0.24 },
+          { header: 'Item', width: 0.3 },
+          { header: 'Dose', width: 0.16 },
+          { header: 'Batch', width: 0.16 },
+          { header: 'Qty', width: 0.14, align: 'right' },
+        ],
+        f.medicines.issued.map((m) => [
+          at(m.at),
+          m.name,
+          m.dose,
+          m.batches.map((b) => b.batchNo).join(', '),
+          [m.quantity, m.unit].filter(Boolean).join(' '),
+        ]),
+      );
+    else pdf.text('None issued.', { color: pdf.colors.muted });
+    if (f.medicines?.given.length)
+      pdf.heading('Given on the ward').table(
+        [
+          { header: 'When', width: 0.24 },
+          { header: 'Item', width: 0.28 },
+          { header: 'Dose / route', width: 0.16 },
+          { header: 'Batch', width: 0.12 },
+          { header: 'Result', width: 0.2 },
+        ],
+        f.medicines.given.map((m) => [
+          at(m.at),
+          m.name,
+          [m.dose, m.route].filter(Boolean).join(' · '),
+          m.batchNo ?? '',
+          `${m.outcome === 'given' ? [m.quantity, m.unit].filter(Boolean).join(' ') : `${m.outcome}: ${m.reason ?? ''}`} · ${m.byName}`,
+        ]),
+      );
+
+    pdf.heading('Lab reports');
+    if (!f.labs?.length) pdf.text('None.', { color: pdf.colors.muted });
+    for (const s of f.labs ?? []) {
+      pdf.text(
+        `${s.tests.join(', ')} · ${s.accessionNo} · ${s.verifiedAt ? `verified ${at(s.verifiedAt)}` : 'not verified yet'}`,
+        { size: 8.5, font: 'bold', gapAfter: 2 },
+      );
+      for (const r of s.results)
+        pdf.text(r.kind === 'addendum' ? `Addendum: ${r.text}` : r.text, {
+          gapAfter: 8,
+        });
+    }
+    return this.foot(pdf, provider)
+      .footer(`Case file ${a.admissionNo}. Confidential medical record.`)
       .build();
   }
 
@@ -773,10 +1063,31 @@ const FLAG_LABELS: Record<string, string> = {
   critical_high: 'Critical high',
 };
 
+const ENTRY_LABELS: Record<string, string> = {
+  round: 'Ward round',
+  handover: 'Nurse handover',
+  procedure: 'Procedure',
+  care: 'Care',
+  opinion_request: 'Opinion requested',
+  opinion: 'Specialist opinion',
+};
+
+/** Printed at the top of summaries that need more than a routine heading. */
+const DISCHARGE_NOTICE: Record<string, { title: string; text: string }> = {
+  lama: {
+    title: 'LEFT AGAINST MEDICAL ADVICE (DAMA / LAMA)',
+    text: 'The patient left before treatment was complete, against the advice of the treating doctors. The risks of leaving, including that the condition may get worse, were explained. The patient may return for treatment at any time.',
+  },
+  referred: {
+    title: 'REFERRED OUT TO ANOTHER FACILITY',
+    text: 'The patient is being transferred for further care. Please hand this summary to the receiving team.',
+  },
+};
+
 const DISCHARGE_LABELS: Record<string, string> = {
   routine: 'Routine discharge',
-  lama: 'Left against medical advice',
-  referred: 'Referred to another facility',
+  lama: 'Left against medical advice (DAMA / LAMA)',
+  referred: 'Referred out to another facility',
   deceased: 'Deceased',
 };
 

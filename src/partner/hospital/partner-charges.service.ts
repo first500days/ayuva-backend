@@ -10,6 +10,7 @@ import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { PartnerDocumentsService } from '../documents/partner-documents.service';
+import { bedCharges } from './bed-charges';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
 import {
@@ -278,7 +279,7 @@ export class PartnerChargesService {
     )
       return out;
     const ids = admissionIds.map((id) => new Types.ObjectId(id));
-    const [charges, paid] = await Promise.all([
+    const [charges, paid, stays] = await Promise.all([
       this.chargeModel
         .aggregate<{ _id: Types.ObjectId; total: number }>([
           {
@@ -303,16 +304,24 @@ export class PartnerChargesService {
           { $group: { _id: '$admissionId', total: { $sum: '$total' } } },
         ])
         .exec(),
+      this.admissionModel
+        .find({ _id: { $in: ids }, 'stay.0': { $exists: true } })
+        .select('stay dischargedAt')
+        .exec(),
     ]);
+    const totalBy = new Map(charges.map((c) => [c._id.toString(), c.total]));
+    for (const a of stays)
+      totalBy.set(
+        a.id,
+        (totalBy.get(a.id) ?? 0) +
+          this.bedLines(a).reduce((n, c) => n + c.total, 0),
+      );
     const paidBy = new Map(paid.map((p) => [p._id.toString(), p.total]));
-    for (const c of charges) {
-      const total = round2(c.total);
-      const p = round2(paidBy.get(c._id.toString()) ?? 0);
-      out.set(c._id.toString(), { total, paid: p, balance: round2(total - p) });
+    for (const id of new Set([...totalBy.keys(), ...paidBy.keys()])) {
+      const total = round2(totalBy.get(id) ?? 0);
+      const p = round2(paidBy.get(id) ?? 0);
+      out.set(id, { total, paid: p, balance: round2(total - p) });
     }
-    for (const [id, p] of paidBy)
-      if (!out.has(id))
-        out.set(id, { total: 0, paid: round2(p), balance: round2(-p) });
     return out;
   }
 
@@ -382,7 +391,8 @@ export class PartnerChargesService {
             .exec()
         : null,
     ]);
-    const live = charges.filter((c) => !c.voidedAt);
+    const beds = this.bedLines(a);
+    const live = [...charges.filter((c) => !c.voidedAt), ...beds];
     const subtotal = round2(live.reduce((n, c) => n + c.amount, 0));
     const tax = round2(live.reduce((n, c) => n + c.tax, 0));
     const total = round2(subtotal + tax);
@@ -393,25 +403,48 @@ export class PartnerChargesService {
       patientName: a.patientName,
       hospitalNo: intake?.hospitalNo ?? null,
       discharged: !!a.dischargedAt,
-      charges: charges.map((c) => ({
-        id: c.id,
-        name: c.name,
-        category: c.category,
-        unit: c.unit,
-        unitPrice: c.unitPrice,
-        quantity: c.quantity,
-        taxPct: c.taxPct,
-        amount: c.amount,
-        tax: c.tax,
-        total: c.total,
-        givenAt: c.givenAt.toISOString(),
-        note: c.note ?? null,
-        addedByName: c.addedByName ?? null,
-        fromPriceList: !!c.serviceId,
-        voidedAt: c.voidedAt?.toISOString() ?? null,
-        voidedByName: c.voidedByName ?? null,
-        voidReason: c.voidReason ?? null,
-      })),
+      charges: [
+        ...beds.map((b, i) => ({
+          id: `bed-${i}`,
+          name: `${b.wardName}, bed ${b.bedLabel}`,
+          category: 'room' as ChargeCategory,
+          unit: 'per day',
+          unitPrice: b.dailyRate,
+          quantity: b.days,
+          taxPct: b.taxPct,
+          amount: b.amount,
+          tax: b.tax,
+          total: b.total,
+          givenAt: b.from.toISOString(),
+          note: null,
+          addedByName: null,
+          fromPriceList: true,
+          automatic: true,
+          voidedAt: null,
+          voidedByName: null,
+          voidReason: null,
+        })),
+        ...charges.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: c.category,
+          unit: c.unit,
+          unitPrice: c.unitPrice,
+          quantity: c.quantity,
+          taxPct: c.taxPct,
+          amount: c.amount,
+          tax: c.tax,
+          total: c.total,
+          givenAt: c.givenAt.toISOString(),
+          note: c.note ?? null,
+          addedByName: c.addedByName ?? null,
+          fromPriceList: !!c.serviceId,
+          automatic: false,
+          voidedAt: c.voidedAt?.toISOString() ?? null,
+          voidedByName: c.voidedByName ?? null,
+          voidReason: c.voidReason ?? null,
+        })),
+      ],
       payments: payments.map((p) => ({
         id: p.id,
         receiptNo: p.receiptNo,
@@ -425,6 +458,11 @@ export class PartnerChargesService {
       paid,
       balance: round2(total - paid),
     };
+  }
+
+  /** Bed charges worked out from the stay; nothing is stored, so they always match the timestamps. */
+  private bedLines(a: AdmissionDocument) {
+    return bedCharges(a.stay ?? [], a.dischargedAt ?? new Date());
   }
 
   private priceView(p: PartnerServicePriceDocument) {

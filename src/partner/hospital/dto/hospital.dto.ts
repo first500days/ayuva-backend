@@ -21,6 +21,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { BedStatus, WARD_TYPES, WardGender } from '../schemas/ward.schema';
+import {
+  ADMISSION_TYPES,
+  type AdmissionType,
+  DIETS,
+  type Diet,
+} from '../schemas/admission.schema';
 import { ClaimStatus } from '../schemas/insurance-claim.schema';
 import { DeskPaymentMethod } from '../schemas/bill-payment.schema';
 
@@ -53,11 +59,30 @@ export class CreateWardDto {
   @Min(1)
   @Max(200)
   bedCount: number;
-  @ApiPropertyOptional({ example: 'A-', description: 'Bed label prefix' })
+  @ApiPropertyOptional({
+    example: 'Ward-A-01',
+    description:
+      'Bed label prefix; a trailing number sets where numbering starts',
+  })
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(20)
   bedPrefix?: string;
+  @ApiPropertyOptional({
+    description:
+      'Charged per day to whoever occupies a bed here (0 or empty: no automatic bed charge)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  dailyRate?: number;
+  @ApiPropertyOptional({ description: 'GST % on the bed charge' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(40)
+  bedTaxPct?: number;
 }
 
 export class UpdateWardDto {
@@ -96,6 +121,20 @@ export class UpdateWardDto {
   @Min(1)
   @Max(300)
   bedCapacity?: number;
+  @ApiPropertyOptional({
+    description: '0 stops the automatic bed charge for new stays',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  dailyRate?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(40)
+  bedTaxPct?: number;
 }
 
 export class AddBedsDto {
@@ -161,6 +200,22 @@ export class SetBedStatusDto {
   status: BedStatus;
 }
 
+export class AdmissionDepositDto {
+  @ApiProperty()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(10_000_000)
+  amount: number;
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'bank_transfer', 'cheque'] })
+  @IsIn(['cash', 'card', 'upi', 'bank_transfer', 'cheque'])
+  method: 'cash' | 'card' | 'upi' | 'bank_transfer' | 'cheque';
+  @ApiPropertyOptional({ description: 'Card slip, UPI or cheque number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+}
+
 export class AdmitDto {
   @ApiPropertyOptional({ description: 'Ayuva patient linked to this hospital' })
   @IsOptional()
@@ -199,6 +254,48 @@ export class AdmitDto {
   @IsOptional()
   @IsISO8601()
   expectedDischargeAt?: string;
+  @ApiPropertyOptional({
+    description: 'Walk-ins only; Ayuva patients have them on their record',
+    example: 'Penicillin',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  allergies?: string;
+  @ApiPropertyOptional({ enum: ADMISSION_TYPES, default: 'planned' })
+  @IsOptional()
+  @IsIn(ADMISSION_TYPES)
+  admissionType?: AdmissionType;
+  @ApiPropertyOptional({
+    description: 'Medico-legal case: brought by, police station, MLC number',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  mlcDetails?: string;
+  @ApiPropertyOptional({
+    type: () => AdmissionDepositDto,
+    description: 'Advance deposit taken at the desk (becomes a receipt)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdmissionDepositDto)
+  deposit?: AdmissionDepositDto;
+}
+
+export class SetDietDto {
+  @ApiProperty({ enum: DIETS })
+  @IsIn(DIETS)
+  type: Diet;
+  @ApiPropertyOptional({ example: 'CT abdomen at 10 am' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  note?: string;
+  @ApiPropertyOptional({ description: 'Fasting until' })
+  @IsOptional()
+  @IsISO8601()
+  until?: string;
 }
 
 export class TransferDto {
@@ -229,6 +326,14 @@ export class DischargeDto {
   @ApiProperty({ enum: ['routine', 'lama', 'referred', 'deceased'] })
   @IsIn(['routine', 'lama', 'referred', 'deceased'])
   type: string;
+  @ApiPropertyOptional({
+    description:
+      'Left against advice: the patient or relative who accepted the risk',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signedBy?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -242,6 +347,17 @@ export class DischargeDto {
   @IsOptional()
   @IsBoolean()
   sendSummary?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      "Keys from GET /admissions/:id/home-medicines: printed on the summary and added to the patient's app",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @IsString({ each: true })
+  homeMedicines?: string[];
 
   @ApiProperty({
     description:

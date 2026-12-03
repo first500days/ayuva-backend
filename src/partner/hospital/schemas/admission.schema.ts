@@ -21,6 +21,48 @@ export class AdmissionTransfer {
 export const AdmissionTransferSchema =
   SchemaFactory.createForClass(AdmissionTransfer);
 
+/** A bed the patient occupied, from when, at which rate (the bill's bed charges). */
+@Schema({ _id: false })
+export class AdmissionStayBed {
+  @Prop({ required: true }) from: Date;
+  @Prop({ required: true }) wardName: string;
+  @Prop({ required: true }) bedLabel: string;
+  @Prop({ default: 0 }) dailyRate: number;
+  @Prop({ default: 0 }) taxPct: number;
+}
+export const AdmissionStayBedSchema =
+  SchemaFactory.createForClass(AdmissionStayBed);
+
+export const DIETS = ['normal', 'diabetic', 'soft', 'liquid', 'npo'] as const;
+export type Diet = (typeof DIETS)[number];
+
+/** What the patient may eat; "npo" (nothing by mouth) is the fasting flag on the bed. */
+@Schema({ _id: false })
+export class AdmissionDiet {
+  @Prop({ type: String, enum: DIETS, required: true }) type: Diet;
+  @Prop({ trim: true }) note?: string;
+  // Fasting until a scan or an operation.
+  @Prop() until?: Date;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+}
+export const AdmissionDietSchema = SchemaFactory.createForClass(AdmissionDiet);
+
+/** A medicine the patient goes home with, from a signed prescription of the stay. */
+@Schema({ _id: false })
+export class HomeMedicine {
+  @Prop({ required: true }) name: string;
+  @Prop({ default: '' }) dosage: string;
+  @Prop({ default: '' }) frequency: string;
+  @Prop({ default: '' }) duration: string;
+  @Prop() instructions?: string;
+  @Prop() rxNumber?: string;
+}
+export const HomeMedicineSchema = SchemaFactory.createForClass(HomeMedicine);
+
+export const ADMISSION_TYPES = ['planned', 'emergency', 'mlc'] as const;
+export type AdmissionType = (typeof ADMISSION_TYPES)[number];
+
 export type AdmissionDocument = HydratedDocument<PartnerAdmission>;
 
 /** An inpatient stay: admission → bed/department transfers → discharge. */
@@ -72,6 +114,21 @@ export class PartnerAdmission {
   @Prop({ default: '' })
   reason: string;
 
+  @Prop({ type: String, enum: ADMISSION_TYPES, default: 'planned' })
+  admissionType: AdmissionType;
+
+  // What the desk was told about a walk-in, who has no record to read it from.
+  @Prop({ trim: true }) allergies?: string;
+
+  // Medico-legal case: who brought the patient, police station, MLC number.
+  @Prop({ trim: true }) mlcDetails?: string;
+
+  @Prop({ type: AdmissionDietSchema }) diet?: AdmissionDiet;
+
+  // Beds occupied so far, oldest first.
+  @Prop({ type: [AdmissionStayBedSchema], default: [] })
+  stay: AdmissionStayBed[];
+
   @Prop({ required: true })
   admittedAt: Date;
 
@@ -95,6 +152,13 @@ export class PartnerAdmission {
 
   @Prop({ default: '' })
   dischargeNote: string;
+
+  // Medicines to continue at home, added to the patient's app on discharge.
+  @Prop({ type: [HomeMedicineSchema], default: [] })
+  homeMedicines: HomeMedicine[];
+
+  // Left against advice: who accepted the risk, and the signed form.
+  @Prop() dischargeSignedBy?: string;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'MedicalRecord' })
   vaultRecordId?: Types.ObjectId;

@@ -142,6 +142,7 @@ import {
   DischargeDto,
   RecordBillPaymentDto,
   SaveWardLayoutDto,
+  SetDietDto,
   SetBedStatusDto,
   TransferDto,
   UpdateClaimDto,
@@ -1479,6 +1480,17 @@ export class PartnerHospitalController {
     @Body() dto: TransferDto,
   ) {
     return this.wards.transfer(a, id, dto);
+  }
+
+  @Patch('admissions/:id/diet')
+  @RequirePerm(Perm.WARDS_MANAGE)
+  @ApiOperation({ summary: 'Diet or fasting (nothing by mouth), shown on the bed' })
+  setDiet(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SetDietDto,
+  ) {
+    return this.wards.setDiet(a, id, dto);
   }
 
   @Post('admissions/:id/discharge')
