@@ -626,7 +626,9 @@ export class PartnerWardsService {
    * Male and female wards take only that gender, and need it recorded; mixed
    * wards take anyone. "Other" isn't refused anywhere — the care team decides.
    */
-  private assertWardAdmits(ward: WardDocument, gender: string | undefined) {
+  private assertWardAdmits(ward: WardDocument, recorded: string | undefined) {
+    // Some records say "Male", some "male".
+    const gender = recorded?.toLowerCase();
     const policy = ward.genderPolicy ?? WardGender.MIXED;
     if (policy === WardGender.MIXED) return;
     if (!gender)
