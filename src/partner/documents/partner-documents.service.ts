@@ -747,7 +747,7 @@ export class PartnerDocumentsService {
           { header: 'Batch', width: 0.16 },
           { header: 'Qty', width: 0.14, align: 'right' },
         ],
-        f.medicines.issued.map((m) => [
+        [...f.medicines.issued].reverse().map((m) => [
           at(m.at),
           m.name,
           m.dose,
@@ -765,7 +765,7 @@ export class PartnerDocumentsService {
           { header: 'Batch', width: 0.12 },
           { header: 'Result', width: 0.2 },
         ],
-        f.medicines.given.map((m) => [
+        [...f.medicines.given].reverse().map((m) => [
           at(m.at),
           m.name,
           [m.dose, m.route].filter(Boolean).join(' · '),
@@ -865,7 +865,9 @@ export class PartnerDocumentsService {
         ['GST', rs(bill.tax)],
         ['Total', rs(bill.total)],
         ['Paid', rs(bill.paid)],
-        ['Balance due', rs(bill.balance)],
+        bill.balance < 0
+          ? ['In credit', rs(-bill.balance)]
+          : ['Balance due', rs(bill.balance)],
       ],
       1,
     );
@@ -878,7 +880,7 @@ export class PartnerDocumentsService {
           { header: 'Method', width: 0.3 },
           { header: 'Amount', width: 0.2, align: 'right' },
         ],
-        bill.payments.map((p) => [p.receiptNo, fmtDate(p.receivedAt), p.methods, rs(p.total)]),
+        bill.payments.map((p) => [p.receiptNo, fmtDate(p.receivedAt), p.methods.replace('upi', 'UPI'), rs(p.total)]),
       );
     }
     return this.foot(pdf, provider)
