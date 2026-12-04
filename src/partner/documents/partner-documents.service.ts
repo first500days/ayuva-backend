@@ -1,3 +1,4 @@
+import type { BillPaymentDocument } from '../hospital/schemas/bill-payment.schema';
 import type { InsuranceClaimDocument } from '../hospital/schemas/insurance-claim.schema';
 import type { CaseEntryDocument } from '../hospital/schemas/case-file.schema';
 import type { DispenseDocument } from '../hospital/schemas/dispense.schema';
@@ -642,6 +643,140 @@ export class PartnerDocumentsService {
     );
     return pdf
       .footer('Issued by the treating hospital via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** A desk receipt, with anything given back on it. */
+  receiptPdf(
+    p: BillPaymentDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const rs = (n = 0) => `Rs. ${n.toFixed(2)}`;
+    const how = (m: string) =>
+      m === 'upi' ? 'UPI' : m.replace('_', ' ').replace(/^./, (c) => c.toUpperCase());
+    const pdf = this.head(
+      new PdfBuilder({ title: `Receipt ${p.receiptNo}` }),
+      provider,
+      brand,
+      { label: p.refunds?.length ? 'Refund voucher' : 'Receipt', right: p.receiptNo },
+    ).keyValues(
+      [
+        ['Patient', p.patientName],
+        ['Date', fmtDateTime(p.receivedAt)],
+        ['For', p.description ?? 'Hospital bill'],
+        ['Received by', p.recordedByName ?? '—'],
+      ],
+      2,
+    );
+    if (p.voidedAt)
+      pdf.text(`VOID since ${fmtDateTime(p.voidedAt)}: ${p.voidReason ?? ''}`, {
+        font: 'bold',
+        color: [0.75, 0.2, 0.15],
+      });
+    pdf.heading('Paid').table(
+      [
+        { header: 'Method', width: 0.3 },
+        { header: 'Reference', width: 0.45 },
+        { header: 'Amount', width: 0.25, align: 'right' },
+      ],
+      p.parts.map((x) => [how(x.method), x.reference ?? '', rs(x.amount)]),
+    );
+    if (p.refunds?.length)
+      pdf.heading('Refunded').table(
+        [
+          { header: 'Refund no.', width: 0.24 },
+          { header: 'Date', width: 0.24 },
+          { header: 'Method', width: 0.14 },
+          { header: 'Reason', width: 0.2 },
+          { header: 'Amount', width: 0.18, align: 'right' },
+        ],
+        p.refunds.map((r) => [
+          r.refundNo,
+          fmtDateTime(r.at),
+          how(r.method),
+          r.reason,
+          rs(r.amount),
+        ]),
+      );
+    pdf.keyValues(
+      [
+        ['Total paid', rs(p.total)],
+        ...((p.refunded
+          ? [
+              ['Refunded', rs(p.refunded)],
+              ['Kept', rs(p.total - p.refunded)],
+            ]
+          : []) as [string, string][]),
+      ],
+      3,
+    );
+    return this.foot(pdf, provider)
+      .footer('Issued via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** One verified result from the hospital's own lab. */
+  sampleReportPdf(
+    s: LisSampleDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: `Lab report ${s.accessionNo}` }),
+      provider,
+      brand,
+      { label: 'Laboratory report', right: s.accessionNo },
+    )
+      .keyValues(
+        [
+          ['Patient', s.patientName],
+          ['Requested by', s.requestedBy?.name ?? '—'],
+          ['Collected', fmtDateTime(s.collectedAt)],
+          ['Verified', fmtDateTime(s.verifiedAt)],
+        ],
+        2,
+      )
+      .heading(s.tests.join(', '), 11);
+    for (const e of s.entries)
+      if (e.kind === 'final' || e.kind === 'addendum')
+        pdf.text(e.kind === 'addendum' ? `Addendum: ${e.text}` : e.text);
+    pdf.signature([
+      s.verifiedBy?.name ?? 'Authorised signatory',
+      `Verified ${fmtDateTime(s.verifiedAt)}`,
+    ]);
+    return this.foot(pdf, provider)
+      .footer('Interpretation is for your doctor.')
+      .build();
+  }
+
+  /** The ward on paper, for the nurses taking over. */
+  handoverPdf(
+    ward: string,
+    rows: string[][],
+    by: string,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    return this.head(
+      new PdfBuilder({ title: `Handover ${ward}` }),
+      provider,
+      brand,
+      { label: `Shift handover, ${ward}`, right: fmtDateTime(new Date()) },
+    )
+      .table(
+        [
+          { header: 'Bed', width: 0.09 },
+          { header: 'Patient', width: 0.21 },
+          { header: 'Allergies and diet', width: 0.19 },
+          { header: 'Last readings', width: 0.2 },
+          { header: 'Handover', width: 0.31 },
+        ],
+        rows,
+      )
+      .signature(['Handed over by'])
+      .signature(['Taken over by'])
+      .footer(`Printed by ${by}. Destroy after the shift.`)
       .build();
   }
 

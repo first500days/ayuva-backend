@@ -262,6 +262,7 @@ import {
   PublicScansController,
   ScanInvitesController,
 } from './lab/scan-invites.controller';
+import { PartnerPrintsService } from './hospital/partner-prints.service';
 import { ScanInvitesService } from './lab/scan-invites.service';
 import { ScanInvite, ScanInviteSchema } from './lab/schemas/scan-invite.schema';
 import { PublicTrendsController } from './lab/public-trends.controller';
@@ -462,6 +463,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerLabCounterService,
     PartnerImagingReportService,
     ScanInvitesService,
+    PartnerPrintsService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,

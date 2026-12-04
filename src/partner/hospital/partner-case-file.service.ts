@@ -1,3 +1,4 @@
+import { slotNow } from './clock';
 import {
   BadRequestException,
   ConflictException,
@@ -625,6 +626,73 @@ export class PartnerCaseFileService {
     );
     await this.record(actor, a, 'Case file printed');
     return { buffer, fileName: `Case file ${a.admissionNo}.pdf` };
+  }
+
+  /** One ward's patients on paper for the next shift. */
+  async handover(actor: PartnerActor, wardId: string) {
+    const stays = Types.ObjectId.isValid(wardId)
+      ? await this.admissionModel
+          .find({
+            providerId: actor.provider._id,
+            wardId: new Types.ObjectId(wardId),
+            status: AdmissionStatus.ADMITTED,
+          })
+          .sort({ bedLabel: 1 })
+          .exec()
+      : [];
+    if (!stays.length)
+      throw new NotFoundException('There are no patients on this ward');
+    const rows: string[][] = [];
+    for (const a of stays) {
+      const [allergies, note, v] = await Promise.all([
+        this.allergies(actor, a),
+        this.entryModel
+          .findOne({
+            admissionId: a._id,
+            kind: { $in: ['handover', 'round'] },
+            struckAt: null,
+          })
+          .sort({ at: -1 })
+          .exec(),
+        this.vitalModel
+          .findOne({ admissionId: a._id })
+          .sort({ at: -1 })
+          .lean()
+          .exec(),
+      ]);
+      const readings = v && [
+        v.hr && `HR ${v.hr}`,
+        v.systolic && `BP ${v.systolic}/${v.diastolic ?? '—'}`,
+        v.spo2 && `SpO2 ${v.spo2}%`,
+        v.rr && `RR ${v.rr}`,
+        v.tempC && `${v.tempC} C`,
+      ];
+      rows.push([
+        a.bedLabel,
+        `${a.patientName}, ${a.admissionNo}. ${a.reason}${a.attendingName ? `. ${a.attendingName}` : ''}`,
+        [
+          allergies.join(', ') || 'Allergies not recorded',
+          a.diet && (a.diet.type === 'npo' ? 'FASTING' : `${a.diet.type} diet`),
+        ]
+          .filter(Boolean)
+          .join('. '),
+        readings
+          ? `${readings.filter(Boolean).join(', ')} at ${slotNow(v.at).time}`
+          : 'None',
+        note ? `${note.text} (${note.byName}, ${slotNow(note.at).time})` : '',
+      ]);
+    }
+    const ward = stays[0].wardName;
+    return {
+      buffer: this.documents.handoverPdf(
+        ward,
+        rows,
+        actor.member.fullName,
+        actor.provider,
+        await this.documents.brand(actor.provider),
+      ),
+      fileName: `Handover ${ward}.pdf`,
+    };
   }
 
   // ── helpers (also used by the consent service) ────────────────────────────

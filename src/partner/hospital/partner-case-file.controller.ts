@@ -1,3 +1,4 @@
+import { PartnerPrintsService } from './partner-prints.service';
 import {
   Body,
   Controller,
@@ -61,7 +62,39 @@ export class PartnerCaseFileController {
     private readonly files: PartnerCaseFileService,
     private readonly consents: PartnerConsentsService,
     private readonly charges: PartnerChargesService,
+    private readonly prints: PartnerPrintsService,
   ) {}
+
+  @Get('wards/:id/handover.pdf')
+  @RequirePerm(Perm.RECORDS_VIEW, Perm.WARDS_VIEW)
+  async handover(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.files.handover(a, id));
+  }
+
+  @Get('billing/payments/:id/receipt.pdf')
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({ summary: 'A desk receipt, with its refunds' })
+  async receipt(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.prints.receipt(a, id));
+  }
+
+  @Get('lis/samples/:id/report.pdf')
+  @RequirePerm(Perm.LIS_VIEW)
+  async labReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.prints.labReport(a, id));
+  }
 
   @Get('admissions/:id')
   @RequirePerm(Perm.WARDS_VIEW)
