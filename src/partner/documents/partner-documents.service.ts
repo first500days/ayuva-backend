@@ -630,6 +630,49 @@ export class PartnerDocumentsService {
       .build();
   }
 
+  /** A certificate in the prescriber's own name, signed like the prescription it goes with. */
+  certificatePdf(
+    rx: PrescriptionDocument,
+    c: {
+      kind: 'sick' | 'fitness';
+      from: Date;
+      to: Date;
+      days: number;
+      age: number | null;
+    },
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const who = `${rx.patientName}${c.age ? `, aged ${c.age},` : ''}`;
+    const condition =
+      rx.diagnoses?.map((d) => d.display).join(', ') || rx.diagnosis;
+    const pdf = this.head(
+      new PdfBuilder({ title: 'Medical certificate' }),
+      provider,
+      brand,
+      {
+        label:
+          c.kind === 'fitness' ? 'Certificate of fitness' : 'Medical certificate',
+        right: fmtDate(rx.signedAt),
+      },
+    );
+    pdf.text(
+      c.kind === 'fitness'
+        ? `This is to certify that I examined ${who} on ${fmtDate(rx.signedAt)}, and that they are fit to resume their normal duties from ${fmtDate(c.from)}.`
+        : `This is to certify that I examined ${who} on ${fmtDate(rx.signedAt)}. They are being treated for ${condition} and need rest for ${c.days} day${c.days === 1 ? '' : 's'}, from ${fmtDate(c.from)} to ${fmtDate(c.to)}.`,
+      { size: 11, gapAfter: 20 },
+    );
+    pdf.signature(
+      [
+        [rx.doctorName, rx.doctorQualifications].filter(Boolean).join(', '),
+        `Reg. ${rx.doctorRegistrationNumber}`,
+        `With prescription ${rx.rxNumber}`,
+      ],
+      brand?.signature,
+    );
+    return pdf.footer('Issued via Ayuva Partner Portal.').build();
+  }
+
   /** First page of the packet sent to an insurer. */
   claimCoverPdf(
     c: InsuranceClaimDocument,

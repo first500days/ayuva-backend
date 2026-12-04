@@ -165,7 +165,7 @@ export class PartnerVisitsService {
   }
 
   /** Books a patient in: now (a walk-in, straight to the queue) or at a later time. */
-  async book(actor: PartnerActor, dto: DeskBookDto) {
+  async book(actor: PartnerActor, dto: DeskBookDto, freeReview = false) {
     const patient = await this.patients.assertLinked(actor, dto.patientId);
     const member = await this.doctor(actor, dto.memberId);
     const now = new Date();
@@ -182,7 +182,7 @@ export class PartnerVisitsService {
           `${patient.fullName} is already checked in${here.a.tokenNo ? ` (token ${here.a.tokenNo})` : ''}`,
         );
     }
-    if (dto.visitType === 'follow_up') {
+    if (dto.visitType === 'follow_up' && !freeReview) {
       const free = (await this.freeReviews(actor, patient._id)).some(
         (r) => !r.memberId || r.memberId === dto.memberId,
       );
@@ -237,6 +237,30 @@ export class PartnerVisitsService {
       a.id as string,
       AuditAction.PARTNER_APPOINTMENT_UPDATE,
       'booked',
+    );
+  }
+
+  /** The doctor books the patient's review while they are still in the room. Within 7 days it's free. */
+  async reserveReview(actor: PartnerActor, patientId: string, date: string) {
+    const memberId = actor.member.id as string;
+    const { times } = await this.deskTimes(actor, date, memberId);
+    if (!times.length)
+      throw new BadRequestException(`No free time on ${date} for a follow-up`);
+    const now = slotNow(new Date());
+    const soon =
+      new Date(`${date}T00:00:00.000Z`).getTime() - now.date.getTime() <=
+      FREE_REVIEW_DAYS * DAY_MS;
+    return this.book(
+      actor,
+      {
+        patientId,
+        memberId,
+        date,
+        // About the same time of day as this visit.
+        time: times.find((t) => t >= now.time) ?? times[0],
+        visitType: soon ? 'follow_up' : 'new',
+      },
+      soon,
     );
   }
 

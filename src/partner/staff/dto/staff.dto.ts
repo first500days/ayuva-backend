@@ -169,6 +169,7 @@ export class HandoffDto {
 
 /** Portal features that keep per-member preferences. */
 export const PREFERENCE_KEYS = [
+  'vaultSearch',
   'imaging',
   'clinical',
   'sidebar',

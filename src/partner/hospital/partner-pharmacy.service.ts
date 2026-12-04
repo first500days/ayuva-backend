@@ -167,6 +167,43 @@ export class PartnerPharmacyService {
       .exec();
   }
 
+  /** For doctors while they prescribe: what's on the shelf, and the same generic when it isn't. */
+  async availability(
+    actor: PartnerActor,
+    lines: { medicine: string; strength?: string }[],
+  ) {
+    const today = new Date();
+    const stock = (await this.stockForMatching(actor)).map((i) => ({
+      item: i,
+      usable: usableQuantity(i.batches.map(asBatch), today),
+    }));
+    return lines.map((l) => {
+      const same =
+        l.medicine.trim().length < 3
+          ? []
+          : stock
+              .filter((s) => matchScore(l.medicine, l.strength, s.item) >= 2)
+              .sort((a, b) => b.usable - a.usable);
+      const best = same[0];
+      const generic = best?.item.genericName?.toLowerCase();
+      const other =
+        best && !best.usable && generic
+          ? stock.find(
+              (s) =>
+                s.usable > 0 &&
+                s.item.genericName?.toLowerCase() === generic &&
+                s.item.strength === best.item.strength,
+            )
+          : undefined;
+      return {
+        known: !!best,
+        usable: best?.usable ?? 0,
+        unit: best?.item.unit ?? '',
+        alternative: other?.item.name ?? null,
+      };
+    });
+  }
+
   /** Pharmacy items whose name or generic matches, for choosing what to supply. */
   async search(actor: PartnerActor, q: string) {
     const rx = buildSafeRegex(q);

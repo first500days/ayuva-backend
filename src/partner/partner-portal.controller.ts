@@ -1,3 +1,5 @@
+import { PartnerAfterRxService } from './clinical/partner-after-rx.service';
+import { AfterRxDto, CertificateDto } from './clinical/dto/after-rx.dto';
 import { InsuranceService } from '../core/insurance/insurance.service';
 import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
 import {
@@ -452,6 +454,7 @@ export class PartnerClinicalController {
     private readonly timeline: PartnerTimelineService,
     private readonly notes: PartnerNotesService,
     private readonly rx: PartnerPrescriptionsService,
+    private readonly after: PartnerAfterRxService,
     private readonly intakeSvc: PartnerIntakeService,
     private readonly planUpdates: PlanUpdatesService,
     private readonly desk: PartnerDeskService,
@@ -716,6 +719,33 @@ export class PartnerClinicalController {
     @Body() dto: UpdatePrescriptionDto,
   ) {
     return this.rx.update(a, id, dto);
+  }
+
+  @Post('prescriptions/:id/after')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({
+    summary:
+      'With a signed prescription: tests to book, the follow-up, a certificate',
+  })
+  afterRx(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: AfterRxDto,
+  ) {
+    return this.after.send(a, id, dto);
+  }
+
+  @Get('prescriptions/:id/certificate.pdf')
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  async certificate(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() dto: CertificateDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.after.certificate(a, id, dto);
+    sendFile(res, buffer, fileName);
   }
 
   @Post('prescriptions/:id/sign')

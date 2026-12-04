@@ -221,16 +221,7 @@ export class PartnerLisService {
   ): Promise<string[]> {
     const tubes = tubesFor(rx.investigations);
     if (!tubes.length) return [];
-    const open = await this.sampleModel
-      .find({
-        providerId: actor.provider._id,
-        patientId: rx.patientId,
-        status: { $in: VIEWS.open },
-      })
-      .select('tests')
-      .lean()
-      .exec();
-    const waiting = new Set(open.flatMap((s) => s.tests));
+    const waiting = await this.waitingTests(actor, rx.patientId);
     const stay = await this.admissionModel
       .findOne({
         providerId: actor.provider._id,
@@ -259,6 +250,23 @@ export class PartnerLisService {
       out.push(s.accessionNo);
     }
     return out;
+  }
+
+  /** Tests the lab already has an open request for. */
+  async waitingTests(
+    actor: PartnerActor,
+    patientId: Types.ObjectId,
+  ): Promise<Set<string>> {
+    const open = await this.sampleModel
+      .find({
+        providerId: actor.provider._id,
+        patientId,
+        status: { $in: VIEWS.open },
+      })
+      .select('tests')
+      .lean()
+      .exec();
+    return new Set(open.flatMap((s) => s.tests));
   }
 
   async collect(actor: PartnerActor, id: string, dto: LisBarcodeDto) {

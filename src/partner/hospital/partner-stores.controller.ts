@@ -1,3 +1,4 @@
+import { StockCheckDto } from '../clinical/dto/after-rx.dto';
 import {
   Body,
   Controller,
@@ -72,6 +73,14 @@ export class PartnerPharmacyController {
     private readonly pharmacy: PartnerPharmacyService,
     private readonly sales: PartnerPharmacySalesService,
   ) {}
+
+  @Post('availability')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({ summary: 'Stock of the medicines being prescribed' })
+  availability(@PartnerCtx() a: PartnerActor, @Body() dto: StockCheckDto) {
+    return this.pharmacy.availability(a, dto.items);
+  }
 
   @Post('import')
   @RequirePerm(Perm.PHARMACY_STOCK)

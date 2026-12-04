@@ -299,6 +299,7 @@ import { PartnerVisitsService } from './visits/partner-visits.service';
 import { PartnerErCardService } from './hospital/partner-er-card.service';
 import { PartnerPharmacySalesService } from './hospital/partner-pharmacy-sales.service';
 import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
+import { PartnerAfterRxService } from './clinical/partner-after-rx.service';
 import { InsuranceModule } from '../core/insurance/insurance.module';
 import {
   EmergencyContact,
@@ -446,6 +447,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerErCardService,
     PartnerPharmacySalesService,
     PartnerClaimFilesService,
+    PartnerAfterRxService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,
