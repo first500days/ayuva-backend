@@ -1,3 +1,4 @@
+import { PartnerLisService } from '../hospital/partner-lis.service';
 import { RxRefillService } from './rx-refill.service';
 import {
   BadRequestException,
@@ -86,6 +87,7 @@ export class PartnerPrescriptionsService {
     // Optional for hand-built test modules.
     @Optional() private readonly refills?: RxRefillService,
     @Optional() private readonly teleconsults?: PartnerTeleconsultService,
+    @Optional() private readonly lis?: PartnerLisService,
   ) {}
 
   async list(actor: PartnerActor, q: PrescriptionsQueryDto) {
@@ -322,6 +324,7 @@ export class PartnerPrescriptionsService {
     rx.dispatchResult = {
       ...(targets.has('internal_pharmacy') && { pharmacy: 'queued' }),
       ...(await this.notifyPatient(rx, targets)),
+      ...(await this.askLab(actor, rx)),
     };
     await rx.save();
     // Lands in the pharmacy's "Pending dispensation" list on every open screen.
@@ -456,6 +459,18 @@ export class PartnerPrescriptionsService {
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
+
+  /** A hospital's own lab gets the investigations at once; the signed slip stands even if that fails. */
+  private async askLab(actor: PartnerActor, rx: PrescriptionDocument) {
+    if (!this.lis || actor.orgType !== OrgType.HOSPITAL) return {};
+    try {
+      const samples = await this.lis.requestFor(actor, rx);
+      return samples.length ? { lab: samples.join(', ') } : {};
+    } catch (err) {
+      this.logger.error(`Lab request for ${rx.rxNumber} failed`, err as Error);
+      return {};
+    }
+  }
 
   /**
    * SMS / WhatsApp notice to the patient. It carries no medical details —
@@ -655,6 +670,7 @@ export class PartnerPrescriptionsService {
             pharmacy: r.dispatchResult.pharmacy ?? null,
             sms: r.dispatchResult.sms ?? null,
             whatsapp: r.dispatchResult.whatsapp ?? null,
+            lab: r.dispatchResult.lab ?? null,
           }
         : null,
       safetyReview: r.safetyReview

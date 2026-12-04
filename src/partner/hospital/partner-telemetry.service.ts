@@ -1,3 +1,10 @@
+import { AppNotificationsService } from '../../notifications/app-notifications.service';
+import { StaffRole } from '../rbac/partner-permissions';
+import {
+  MemberStatus,
+  PartnerMember,
+  PartnerMemberDocument,
+} from '../staff/schemas/partner-member.schema';
 import {
   BadRequestException,
   Injectable,
@@ -143,6 +150,9 @@ export class PartnerTelemetryService {
   private readonly lastAlert = new Map<string, { level: string; at: number }>();
 
   constructor(
+    @InjectModel(PartnerMember.name)
+    private readonly memberModel: Model<PartnerMemberDocument>,
+    private readonly notifications: AppNotificationsService,
     @InjectModel(PartnerMonitor.name)
     private readonly monitorModel: Model<MonitorDocument>,
     @InjectModel(PartnerVital.name)
@@ -362,6 +372,57 @@ export class PartnerTelemetryService {
     return (await this.boardFor(actor.provider._id, [a]))[0];
   }
 
+  /** One tap on a patient's card: the doctor on duty is asked to come, and opens the case file. */
+  async escalate(actor: PartnerActor, id: string) {
+    const a = await this.loadAdmitted(actor, id);
+    const doctors = await this.memberModel
+      .find({
+        providerId: actor.provider._id,
+        role: StaffRole.DOCTOR,
+        status: MemberStatus.ACTIVE,
+      })
+      .exec();
+    const onDuty = doctors.filter((d) => d.onDuty);
+    const attending = doctors.filter((d) => a.attendingMemberId?.equals(d._id));
+    // The patient's own doctor if they're here, then their department, then anyone on duty.
+    const told = [
+      onDuty.filter((d) => attending.includes(d)),
+      onDuty.filter((d) => a.department && d.department === a.department),
+      onDuty,
+      attending,
+    ].find((list) => list.length);
+    if (!told)
+      throw new BadRequestException(
+        'No doctor is on duty in AYUVA. Please call one',
+      );
+    for (const d of told)
+      await this.notifications
+        .create(d.userId.toString(), {
+          trigger: 'partner_escalation',
+          category: 'general',
+          title: 'Please see this patient now',
+          message: `${a.wardName}, bed ${a.bedLabel}: ${actor.member.fullName} asks for an urgent review.`,
+          lockScreenText: 'Urgent review needed',
+          actionLabel: 'Open',
+          actionRoute: '/partner/wards',
+          actionParams: { admissionId: a.id as string },
+        })
+        .catch(() => undefined);
+    await this.audit.record({
+      actorId: actor.userId,
+      action: AuditAction.PARTNER_ADMISSION_UPDATE,
+      targetType: 'PartnerAdmission',
+      targetId: a.id as string,
+      metadata: {
+        providerId: actor.provider.id,
+        label: `${a.admissionNo}: doctor asked to review`,
+        doctors: told.map((d) => d.fullName),
+      },
+      ipAddress: actor.ip,
+    });
+    return { told: told.map((d) => d.fullName) };
+  }
+
   async history(actor: PartnerActor, id: string) {
     const a = await this.loadAny(actor, id);
     const rows = await this.vitalModel
@@ -396,8 +457,15 @@ export class PartnerTelemetryService {
       })
       .sort({ wardName: 1, bedLabel: 1 })
       .exec();
+    const patients = await this.boardFor(actor.provider._id, admitted);
+    // Highest risk first; patients nobody has measured come before those who are well.
+    const risk = (p: (typeof patients)[number]) =>
+      p.warning
+        ? p.warning.news2.total + (p.warning.level === 'sepsis_screen' ? 20 : 0)
+        : 0.5;
+    patients.sort((x, y) => risk(y) - risk(x));
     return {
-      patients: await this.boardFor(actor.provider._id, admitted),
+      patients,
       note: EARLY_WARNING_NOTE,
     };
   }

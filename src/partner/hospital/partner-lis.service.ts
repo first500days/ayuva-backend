@@ -1,3 +1,4 @@
+import { tubesFor } from './lis-tests';
 import {
   BadRequestException,
   ConflictException,
@@ -159,8 +160,15 @@ export class PartnerLisService {
     return this.toResponse(s, new Date());
   }
 
-  async request(actor: PartnerActor, dto: RequestLisDto) {
-    const patient = await this.patient(actor, dto);
+  async request(
+    actor: PartnerActor,
+    dto: RequestLisDto,
+    patientId?: Types.ObjectId,
+  ) {
+    const patient = {
+      ...(patientId && { patientId }),
+      ...(await this.patient(actor, dto)),
+    };
     let sample: LisSampleDocument | null = null;
     for (let attempt = 0; attempt < 5 && !sample; attempt++) {
       try {
@@ -196,6 +204,61 @@ export class PartnerLisService {
       tests: sample!.tests.join(', '),
     });
     return this.toResponse(sample!, new Date());
+  }
+
+  /**
+   * A signed prescription's investigations become samples to collect. Tests
+   * already waiting for this patient aren't asked for twice.
+   */
+  async requestFor(
+    actor: PartnerActor,
+    rx: {
+      patientId: Types.ObjectId;
+      patientName: string;
+      investigations: string[];
+      diagnosis?: string;
+    },
+  ): Promise<string[]> {
+    const tubes = tubesFor(rx.investigations);
+    if (!tubes.length) return [];
+    const open = await this.sampleModel
+      .find({
+        providerId: actor.provider._id,
+        patientId: rx.patientId,
+        status: { $in: VIEWS.open },
+      })
+      .select('tests')
+      .lean()
+      .exec();
+    const waiting = new Set(open.flatMap((s) => s.tests));
+    const stay = await this.admissionModel
+      .findOne({
+        providerId: actor.provider._id,
+        patientId: rx.patientId,
+        status: AdmissionStatus.ADMITTED,
+      })
+      .select('_id')
+      .lean()
+      .exec();
+    const out: string[] = [];
+    for (const t of tubes) {
+      const tests = t.tests.filter((x) => !waiting.has(x));
+      if (!tests.length) continue;
+      const s = await this.request(
+        actor,
+        {
+          ...t,
+          tests,
+          clinicalNotes: rx.diagnosis?.slice(0, 300),
+          ...(stay
+            ? { admissionId: stay._id.toString() }
+            : { patientName: rx.patientName }),
+        },
+        rx.patientId,
+      );
+      out.push(s.accessionNo);
+    }
+    return out;
   }
 
   async collect(actor: PartnerActor, id: string, dto: LisBarcodeDto) {

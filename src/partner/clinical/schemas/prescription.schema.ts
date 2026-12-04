@@ -48,6 +48,8 @@ export const RxSafetyReviewSchema =
 
 @Schema({ _id: false })
 export class RxDispatchResult {
+  // Samples asked of the hospital's own lab.
+  @Prop() lab?: string;
   @Prop() pharmacy?: string;
   @Prop() sms?: string;
   @Prop() whatsapp?: string;
