@@ -37,6 +37,7 @@ import { PartnerCapacityService } from './partner-capacity.service';
 import { PartnerClaimsService } from './partner-claims.service';
 import { PartnerBillPaymentsService } from './partner-bill-payments.service';
 import { PartnerVisitsService } from '../visits/partner-visits.service';
+import { PartnerErService } from './partner-er.service';
 import { PartnerCaseFileService } from './partner-case-file.service';
 import {
   AddBedsDto,
@@ -77,6 +78,7 @@ export class PartnerWardsService {
     private readonly claims: PartnerClaimsService,
     private readonly receipts: PartnerBillPaymentsService,
     private readonly visits: PartnerVisitsService,
+    private readonly er: PartnerErService,
     private readonly caseFile: PartnerCaseFileService,
     private readonly live: LiveBus,
   ) {}
@@ -316,6 +318,9 @@ export class PartnerWardsService {
     const visit = dto.appointmentId
       ? await this.visits.forAdmission(actor, dto.appointmentId, patientId)
       : null;
+    const emergency = dto.erVisitId
+      ? await this.er.forAdmission(actor, dto.erVisitId)
+      : null;
 
     const admissionId = new Types.ObjectId();
     const admittedAt = new Date();
@@ -372,6 +377,7 @@ export class PartnerWardsService {
       }),
     });
     if (visit) await this.visits.carryToWard(actor, visit, admission._id);
+    if (emergency) await this.er.carryToWard(actor, emergency, admission);
     const deposit = dto.deposit
       ? await this.receipts.create(actor, {
           admissionId: admission.id,

@@ -296,6 +296,11 @@ import {
 } from './hospital/schemas/case-file.schema';
 import { PartnerCaseFileService } from './hospital/partner-case-file.service';
 import { PartnerVisitsService } from './visits/partner-visits.service';
+import { PartnerErCardService } from './hospital/partner-er-card.service';
+import {
+  EmergencyContact,
+  EmergencyContactSchema,
+} from '../core/health-profile/schemas/emergency-contact.schema';
 import {
   PartnerVisitsController,
   PatientVisitsController,
@@ -386,6 +391,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: PartnerVital.name, schema: PartnerVitalSchema },
       { name: PartnerCaseEntry.name, schema: PartnerCaseEntrySchema },
       { name: VisitVitals.name, schema: VisitVitalsSchema },
+      { name: EmergencyContact.name, schema: EmergencyContactSchema },
       { name: PartnerMedicineUse.name, schema: PartnerMedicineUseSchema },
       { name: PartnerConsent.name, schema: PartnerConsentSchema },
     ]),
@@ -433,6 +439,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
   providers: [
     PartnerCaseFileService,
     PartnerVisitsService,
+    PartnerErCardService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,
