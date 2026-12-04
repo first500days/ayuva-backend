@@ -182,14 +182,24 @@ export class PartnerCaseFileService {
     return rows.map((e) => this.entryView(e));
   }
 
-  /** Signed consultation notes this hospital wrote for the patient during the stay. */
+  /** Signed consultation notes this hospital wrote during the stay, or at the visit it started from. */
   private async notes(a: AdmissionDocument) {
     if (!a.patientId) return [];
     const rows = await this.noteModel
       .find({
         providerId: a.providerId,
         patientId: a.patientId,
-        signedAt: { $gte: a.admittedAt, $lte: a.dischargedAt ?? new Date() },
+        $or: [
+          {
+            signedAt: {
+              $gte: a.admittedAt,
+              $lte: a.dischargedAt ?? new Date(),
+            },
+          },
+          ...(a.appointmentId
+            ? [{ appointmentId: a.appointmentId, signedAt: { $ne: null } }]
+            : []),
+        ],
       })
       .sort({ signedAt: -1 })
       .limit(50)

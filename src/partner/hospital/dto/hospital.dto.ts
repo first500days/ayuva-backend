@@ -217,6 +217,12 @@ export class AdmissionDepositDto {
 }
 
 export class AdmitDto {
+  @ApiPropertyOptional({
+    description: 'The outpatient visit this admission starts from',
+  })
+  @IsOptional()
+  @IsMongoId()
+  appointmentId?: string;
   @ApiPropertyOptional({ description: 'Ayuva patient linked to this hospital' })
   @IsOptional()
   @IsMongoId()

@@ -447,7 +447,9 @@ export class PartnerAnalyticsService {
     }
     const pastSlots = slots.filter(
       (s) =>
-        s.date < startOfDay(now) && s.status !== AppointmentSlotStatus.BLOCKED,
+        s.date < startOfDay(now) &&
+        s.status !== AppointmentSlotStatus.BLOCKED &&
+        s.status !== AppointmentSlotStatus.DESK,
     );
     const bookedPast = pastSlots.filter(
       (s) => s.status === AppointmentSlotStatus.BOOKED,

@@ -169,10 +169,12 @@ export class UpdatePartnerProfileDto {
 }
 
 export class PartnerAppointmentsQueryDto {
-  @ApiPropertyOptional({ enum: ['incoming', 'today', 'upcoming', 'completed'] })
+  @ApiPropertyOptional({
+    enum: ['incoming', 'today', 'waiting', 'upcoming', 'completed'],
+  })
   @IsOptional()
-  @IsIn(['incoming', 'today', 'upcoming', 'completed'])
-  scope?: 'incoming' | 'today' | 'upcoming' | 'completed';
+  @IsIn(['incoming', 'today', 'waiting', 'upcoming', 'completed'])
+  scope?: 'incoming' | 'today' | 'waiting' | 'upcoming' | 'completed';
 
   @ApiPropertyOptional({ description: 'Only appointments assigned to me' })
   @IsOptional()

@@ -1,3 +1,5 @@
+import type { AppointmentDocument } from '../../core/appointments/schemas/appointment.schema';
+import type { VisitView } from '../visits/visit-view';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -622,6 +624,86 @@ export class PartnerDocumentsService {
     }
     return this.foot(pdf, provider)
       .footer('Interpretation is for your doctor.')
+      .build();
+  }
+
+  /** One outpatient visit on paper: who, vitals, complaint, and the doctor's note once signed. */
+  visitFilePdf(
+    f: {
+      visit: AppointmentDocument;
+      patientName: string;
+      ageGender: string;
+      hospitalNo: string;
+      allergies: string;
+      vitals: VisitView | null;
+      note: ConsultationNoteDocument | null;
+    },
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const a = f.visit;
+    const pdf = this.head(
+      new PdfBuilder({ title: `Visit ${f.patientName}` }),
+      provider,
+      brand,
+      { label: 'Visit file', right: a.tokenNo ? `Token ${a.tokenNo}` : '' },
+    ).keyValues(
+      [
+        ['Patient', f.patientName],
+        ['Age / gender', f.ageGender],
+        ['Patient no.', f.hospitalNo],
+        ['Arrived', fmtDateTime(a.arrivedAt)],
+        ['Doctor', a.assignedName ?? '—'],
+        ['Department', a.department ?? '—'],
+        ['Allergies', f.allergies],
+        [
+          'Fee',
+          a.fee
+            ? `Rs. ${a.fee}, ${a.receiptNo ? `paid (${a.receiptNo})` : 'not paid'}`
+            : '—',
+        ],
+      ],
+      2,
+    );
+    const v = f.vitals;
+    pdf.heading('Vital signs');
+    if (v) {
+      const unit = (n: number | null, u: string) =>
+        n === null ? '—' : `${n} ${u}`;
+      pdf.keyValues(
+        [
+          [
+            'Blood pressure',
+            v.systolic ? `${v.systolic}/${v.diastolic} mmHg` : '—',
+          ],
+          ['Pulse', unit(v.pulse, 'bpm')],
+          ['SpO2', unit(v.spo2, '%')],
+          ['Temperature', unit(v.tempC, '°C')],
+          ['Height', unit(v.heightCm, 'cm')],
+          ['Weight', unit(v.weightKg, 'kg')],
+          ['BMI', v.bmi === null ? '—' : String(v.bmi)],
+          ['Blood sugar (random)', unit(v.sugar, 'mg/dL')],
+        ],
+        2,
+      );
+      pdf.text(`Taken by ${v.byName}, ${fmtDateTime(new Date(v.at))}`, {
+        size: 8.5,
+        color: pdf.colors.muted,
+      });
+      if (v.complaint) pdf.heading('Complaint').text(v.complaint);
+    } else pdf.text('Not taken yet.', { color: pdf.colors.muted });
+    const s = f.note?.sections;
+    if (s)
+      for (const [title, text] of [
+        ['History', s.history],
+        ['Examination', s.examination],
+        ['Assessment', s.assessment],
+        ['Plan', s.plan],
+        ['Advice', s.advice],
+      ])
+        if (text) pdf.heading(title).text(text);
+    return this.foot(pdf, provider)
+      .footer('Confidential medical record.')
       .build();
   }
 

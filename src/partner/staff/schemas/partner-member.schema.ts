@@ -187,6 +187,10 @@ export class PartnerMember {
   @Prop({ min: 0, max: 100 })
   revenueSharePercent?: number;
 
+  // What a consultation with this doctor costs. Unset means the organisation's fee.
+  @Prop({ min: 0 })
+  consultationFee?: number;
+
   @Prop({ type: MemberSuspensionSchema })
   suspension?: MemberSuspension;
 

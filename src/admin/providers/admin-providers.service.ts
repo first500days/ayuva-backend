@@ -574,6 +574,8 @@ export class AdminProvidersService {
       );
 
       for (const slot of existingByDate.get(dateKey) ?? []) {
+        // Holds a desk booking, outside the generated times.
+        if (slot.status === AppointmentSlotStatus.DESK) continue;
         if (slot.status === AppointmentSlotStatus.BOOKED) {
           // Never touched — but don't also create a duplicate open slot at the same time.
           desiredTimes.delete(slot.time);

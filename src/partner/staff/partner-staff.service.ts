@@ -314,6 +314,11 @@ export class PartnerStaffService {
         changes.revenueSharePercent = share ?? null;
       member.set('revenueSharePercent', share);
     }
+    if (dto.consultationFee !== undefined) {
+      const fee = dto.consultationFee ?? undefined;
+      if (fee !== member.consultationFee) changes.consultationFee = fee ?? null;
+      member.set('consultationFee', fee);
+    }
     if (dto.fieldCollector) assertFieldCollector(actor.orgType, member.role);
     // A collector moved to a role that doesn't collect stops being one.
     const collects =
@@ -1064,6 +1069,7 @@ export class PartnerStaffService {
       onDuty: m.onDuty ?? false,
       dutyStatusAt: m.dutyStatusAt?.toISOString() ?? null,
       revenueSharePercent: m.revenueSharePercent ?? null,
+      consultationFee: m.consultationFee ?? null,
       suspension: m.suspension
         ? {
             at: m.suspension.at.toISOString(),

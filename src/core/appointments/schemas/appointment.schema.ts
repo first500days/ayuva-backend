@@ -96,6 +96,30 @@ export class Appointment {
   @Prop()
   assignedName?: string;
 
+  // Booked at the desk: a first consultation, or the free review soon after one.
+  @Prop({ type: String, enum: ['new', 'follow_up'] })
+  visitType?: 'new' | 'follow_up';
+
+  // Came without a booking.
+  @Prop()
+  walkIn?: boolean;
+
+  // What the visit costs, fixed when it was booked at the desk.
+  @Prop({ min: 0 })
+  fee?: number;
+
+  // The desk's receipt for the fee.
+  @Prop()
+  receiptNo?: string;
+
+  // Queue number for the day, given on arrival.
+  @Prop()
+  tokenNo?: number;
+
+  // The nurse has taken vitals: ready for the doctor.
+  @Prop()
+  vitalsAt?: Date;
+
   // Department the visit is booked under — drives department analytics.
   @Prop()
   department?: string;

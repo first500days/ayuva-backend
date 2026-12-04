@@ -295,6 +295,12 @@ import {
   PartnerMedicineUseSchema,
 } from './hospital/schemas/case-file.schema';
 import { PartnerCaseFileService } from './hospital/partner-case-file.service';
+import { PartnerVisitsService } from './visits/partner-visits.service';
+import {
+  PartnerVisitsController,
+  PatientVisitsController,
+} from './visits/partner-visits.controller';
+import { VisitVitals, VisitVitalsSchema } from './visits/visit-vitals.schema';
 import { PartnerConsentsService } from './hospital/partner-consents.service';
 import {
   PartnerCaseFileController,
@@ -379,6 +385,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: PartnerMonitor.name, schema: PartnerMonitorSchema },
       { name: PartnerVital.name, schema: PartnerVitalSchema },
       { name: PartnerCaseEntry.name, schema: PartnerCaseEntrySchema },
+      { name: VisitVitals.name, schema: VisitVitalsSchema },
       { name: PartnerMedicineUse.name, schema: PartnerMedicineUseSchema },
       { name: PartnerConsent.name, schema: PartnerConsentSchema },
     ]),
@@ -420,9 +427,12 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerTelemetryController,
     PartnerCaseFileController,
     PatientConsentsController,
+    PartnerVisitsController,
+    PatientVisitsController,
   ],
   providers: [
     PartnerCaseFileService,
+    PartnerVisitsService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,

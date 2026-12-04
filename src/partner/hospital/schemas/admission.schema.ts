@@ -168,6 +168,10 @@ export class PartnerAdmission {
 
   @Prop() admittedByName?: string;
 
+  // The outpatient visit this stay started from.
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Appointment' })
+  appointmentId?: Types.ObjectId;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

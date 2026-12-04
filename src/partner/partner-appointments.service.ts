@@ -27,6 +27,8 @@ import {
   PartnerMemberDocument,
 } from './staff/schemas/partner-member.schema';
 import { PartnerPatientsService } from './clinical/partner-patients.service';
+import { PartnerCounter, PartnerCounterDocument } from './clinical/schemas/partner-counter.schema';
+import { dayKey, slotNow } from './hospital/clock';
 import type { PartnerActor } from './rbac/partner-perm.guard';
 import {
   Referral,
@@ -42,6 +44,7 @@ export class PartnerAppointmentsService {
     @InjectModel(AppointmentSlot.name) private readonly slotModel: Model<AppointmentSlotDocument>,
     @InjectModel(PartnerMember.name) private readonly memberModel: Model<PartnerMemberDocument>,
     @InjectModel(Referral.name) private readonly referralModel: Model<ReferralDocument>,
+    @InjectModel(PartnerCounter.name) private readonly counterModel: Model<PartnerCounterDocument>,
     private readonly patients: PartnerPatientsService,
     private readonly context: PartnerContextService,
     private readonly records: PartnerRecordsService,
@@ -63,8 +66,7 @@ export class PartnerAppointmentsService {
       .exec();
     const slotById = new Map(slots.map((s) => [s.id, s]));
 
-    const dayStart = new Date();
-    dayStart.setUTCHours(0, 0, 0, 0);
+    const dayStart = slotNow(new Date()).date;
     const dayEnd = new Date(dayStart.getTime() + 86_400_000);
     const slotOf = (a: AppointmentDocument) => slotById.get(a.slotId.toString());
 
@@ -77,6 +79,11 @@ export class PartnerAppointmentsService {
           return (
             !!s && s.date >= dayStart && s.date < dayEnd &&
             [AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED].includes(a.status)
+          );
+        case 'waiting':
+          return (
+            !!s && s.date >= dayStart && s.date < dayEnd &&
+            a.status === AppointmentStatus.CONFIRMED && !!a.arrivedAt
           );
         case 'upcoming':
           return a.status === AppointmentStatus.CONFIRMED && !!s && s.date >= dayEnd;
@@ -201,6 +208,15 @@ export class PartnerAppointmentsService {
     }
     if (!appointment.arrivedAt) {
       appointment.arrivedAt = new Date();
+      const counter = await this.counterModel
+        .findOneAndUpdate(
+          { providerId: appointment.providerId, key: `token:${dayKey(appointment.arrivedAt)}` },
+          { $inc: { seq: 1 } },
+          { upsert: true, new: true },
+        )
+        .lean()
+        .exec();
+      appointment.tokenNo = counter.seq;
       await appointment.save();
     }
     this.live.toPatient(appointment.patientId.toString(), {
@@ -213,7 +229,7 @@ export class PartnerAppointmentsService {
       appointment,
       'booking_changed',
       'You’re checked in',
-      'The clinic has marked you as arrived. Please wait to be called.',
+      `${appointment.tokenNo ? `Your token is ${appointment.tokenNo}. ` : ''}Please wait to be called.`,
     );
     return this.one(userId, id, AuditAction.PARTNER_APPOINTMENT_UPDATE, 'arrived');
   }
@@ -322,7 +338,7 @@ export class PartnerAppointmentsService {
     return this.one(userId, followUp.id, AuditAction.PARTNER_APPOINTMENT_UPDATE, 'follow_up_scheduled');
   }
 
-  private async load(userId: string, id: string) {
+  async load(userId: string, id: string) {
     const provider = await this.context.requireLive(userId);
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Appointment not found');
     const appointment = await this.appointmentModel.findOne({ _id: id, providerId: provider._id });
@@ -354,7 +370,7 @@ export class PartnerAppointmentsService {
       .exec();
   }
 
-  private notify(appointment: AppointmentDocument, trigger: string, title: string, message: string) {
+  notify(appointment: AppointmentDocument, trigger: string, title: string, message: string) {
     return this.notifications
       .create(appointment.patientId.toString(), {
         trigger,
@@ -368,7 +384,7 @@ export class PartnerAppointmentsService {
       .catch(() => undefined);
   }
 
-  private async one(userId: string, id: string, action: AuditAction, change: string) {
+  async one(userId: string, id: string, action: AuditAction, change: string) {
     const provider = await this.context.requireLive(userId);
     const appointment = await this.appointmentModel.findById(id);
     if (!appointment) throw new NotFoundException('Appointment not found');

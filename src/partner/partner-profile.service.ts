@@ -218,13 +218,15 @@ export class PartnerProfileService {
       dateBlockedReason: provider.blockedDates.find(
         (b) => b.date.toISOString().slice(0, 10) === dateIso,
       )?.reason,
-      slots: slots.map((s) => {
+      slots: slots
+        .filter((s) => s.status !== AppointmentSlotStatus.DESK || bookingBySlot.has(s.id))
+        .map((s) => {
         const booking = bookingBySlot.get(s.id);
         return {
           id: s.id,
           time: s.time,
           durationMin: s.durationMin,
-          status: s.status,
+          status: s.status === AppointmentSlotStatus.DESK ? AppointmentSlotStatus.BOOKED : s.status,
           blockedReason: s.blockedReason,
           appointmentStatus: booking?.status,
           assignedName: booking?.assignedName,

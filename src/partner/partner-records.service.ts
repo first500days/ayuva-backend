@@ -208,6 +208,11 @@ export class PartnerRecordsService {
         assignedName: a.assignedName ?? null,
         department: a.department ?? null,
         arrivedAt: a.arrivedAt?.toISOString() ?? null,
+        visitType: a.visitType ?? null,
+        walkIn: !!a.walkIn,
+        fee: a.fee ?? null,
+        tokenNo: a.tokenNo ?? null,
+        vitalsAt: a.vitalsAt?.toISOString() ?? null,
         preVisit: preVisit.has(a.id),
       };
     });

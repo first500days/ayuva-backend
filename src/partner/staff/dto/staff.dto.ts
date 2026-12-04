@@ -140,6 +140,16 @@ export class UpdateStaffDto {
   revenueSharePercent?: number | null;
 
   @ApiPropertyOptional({
+    nullable: true,
+    description: "This doctor's consultation fee (null: the organisation's)",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  consultationFee?: number | null;
+
+  @ApiPropertyOptional({
     description: 'Diagnostic centres: role type Field collector',
   })
   @IsOptional()
