@@ -1,3 +1,5 @@
+import { parseJpeg } from '../../common/pdf/simple-pdf';
+import type { ReportImage } from '../documents/partner-documents.service';
 import {
   BadRequestException,
   ForbiddenException,
@@ -34,7 +36,10 @@ import {
   resultRows,
 } from './result-changes';
 import { PartnerLabOrdersService } from './partner-lab-orders.service';
-import { PartnerLabCriticalService } from './partner-lab-critical.service';
+import {
+  PartnerLabCriticalService,
+  describeCritical,
+} from './partner-lab-critical.service';
 import { PartnerTrendLinksService } from './partner-trend-links.service';
 import { ReportDispatchService } from '../../notifications/report-delivery/report-dispatch.service';
 import {
@@ -151,12 +156,43 @@ export class PartnerLabResultsService {
     };
   }
 
+  find(order: LabOrderDocument) {
+    return this.resultModel.findOne({ orderId: order._id }).exec();
+  }
+
+  /** The order's open draft, started from its tests when there isn't one. */
+  async draftFor(actor: PartnerActor, order: LabOrderDocument) {
+    this.assertOpen(order);
+    const result = await this.resultModel.findOneAndUpdate(
+      { orderId: order._id },
+      {
+        $setOnInsert: {
+          providerId: actor.provider._id,
+          patientId: order.patientId,
+          tests: this.withFlags(await this.template(order)),
+          status: 'draft',
+          draftedByName: actor.member.fullName,
+        },
+      },
+      { upsert: true, returnDocument: 'after' },
+    );
+    if (result.status === 'released')
+      throw new BadRequestException('This report has already been released');
+    return result;
+  }
+
+  hasCritical(result: LabResultDocument) {
+    return result.tests.some((t) =>
+      t.values.some((v) => isCriticalFlag(v.flag)),
+    );
+  }
+
   async save(actor: PartnerActor, orderId: string, dto: SaveResultDto) {
     const order = await this.orders.load(actor, orderId);
     this.assertOpen(order);
     const existing = await this.resultModel
       .findOne({ orderId: order._id })
-      .select('status tests criticalAlerted criticalSince')
+      .select('status tests criticalAlerted criticalSince imagingReport')
       .lean()
       .exec();
     if (existing?.status === 'released')
@@ -174,7 +210,9 @@ export class PartnerLabResultsService {
       );
     const fresh = freshCritical(rows, existing?.criticalAlerted ?? []);
     const checks = resultChecks(rows, await this.historyFor(order));
-    const isCritical = rows.some((r) => isCriticalFlag(r.flag));
+    const isCritical =
+      !!existing?.imagingReport?.critical ||
+      rows.some((r) => isCriticalFlag(r.flag));
     const result = await this.resultModel.findOneAndUpdate(
       { orderId: order._id },
       {
@@ -196,9 +234,7 @@ export class PartnerLabResultsService {
           patientId: order.patientId,
           tests,
           comments: dto.comments ?? '',
-          critical: tests.some((t) =>
-            t.values.some((v) => isCriticalFlag(v.flag)),
-          ),
+          critical: isCritical,
           // Only values still critical stay listed, so one that's corrected and
           // later turns critical again alerts again.
           criticalAlerted: rows
@@ -218,7 +254,13 @@ export class PartnerLabResultsService {
     ) {
       await this.alertCritical(actor, order, fresh);
       // Straight to the ordering doctor too, before sign-off.
-      if (await this.critical.alertPhysician(actor, order, fresh)) {
+      if (
+        await this.critical.alertPhysician(
+          actor,
+          order,
+          describeCritical(fresh),
+        )
+      ) {
         result.criticalPhysicianAlertedAt = new Date();
         await this.resultModel.updateOne(
           { _id: result._id },
@@ -291,9 +333,12 @@ export class PartnerLabResultsService {
       throw new BadRequestException(
         'Enter the results before releasing the report',
       );
-    if (!result.tests.some((t) => t.values.some((v) => v.value?.trim()))) {
-      throw new BadRequestException('The report has no values yet');
-    }
+    const measured = result.tests.some((t) =>
+      t.values.some((v) => v.value?.trim()),
+    );
+    const scan = result.imagingReport;
+    if (!measured && !scan?.impression.trim() && !scan?.findings.trim())
+      throw new BadRequestException('The report is empty');
     // A rejected control run (Westgard) that nobody has reviewed blocks release unless a
     // signer gives a written rationale and re-confirms their identity.
     const hold = await this.qcHold(actor, parameterNames(result.tests));
@@ -314,30 +359,63 @@ export class PartnerLabResultsService {
       result.checksNote = note || undefined;
     }
     result.set('tests', this.withFlags(result.toObject().tests));
-    result.critical = result.tests.some((t) =>
-      t.values.some((v) => isCriticalFlag(v.flag)),
-    );
+    result.critical = !!scan?.critical || this.hasCritical(result);
     result.status = 'released';
     result.releasedAt = new Date();
     result.releasedByName = actor.member.fullName;
     // The patient's "results over time" page, linked from the report itself.
-    const trendLink = await this.trendLinks.create(actor, order);
+    const trendLink = measured
+      ? await this.trendLinks.create(actor, order)
+      : null;
+    const images = await this.keyImages(result);
+    const pad = actor.member.rxPad;
+    result.signatureRef = pad?.signatureRef;
+    result.signerDetails = [
+      pad?.qualifications?.trim(),
+      actor.member.registrationNumber &&
+        `Reg. ${actor.member.registrationNumber}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const pdf = this.documents.labReportPdf(
       order,
       result,
       actor.provider,
       trendLink?.url,
-      await this.documents.brand(actor.provider),
+      await this.documents.brand(actor.provider, result.signatureRef),
+      images,
     );
     const record = await this.deliver(
       actor,
       order,
       pdf,
       'application/pdf',
-      `Lab report ${order.orderNo} - ${actor.provider.name}.pdf`,
+      `${scan?.impression.trim() || scan?.findings.trim() ? 'Imaging' : 'Lab'} report ${order.orderNo} - ${actor.provider.name}.pdf`,
     );
     result.recordId = record._id;
     await result.save();
+    const pictures = images.filter((i) => i.forPatient);
+    if (pictures.length)
+      await this.documents.deliverToVault({
+        patientId: order.patientId,
+        buffer: this.documents.scanPicturesPdf(
+          order,
+          pictures,
+          actor.provider,
+          await this.documents.brand(actor.provider),
+        ),
+        fileName: `Your scan in pictures ${order.orderNo}.pdf`,
+        type: MedicalRecordType.SCAN,
+        providerName: actor.provider.name,
+        procedureType: nameTests(order.items.map((i) => i.name)),
+        attendingPhysician: order.referringDoctorName,
+        notification: {
+          trigger: 'report_available',
+          title: 'Your scan in pictures',
+          message: `${actor.provider.name} sent you pictures from your scan, explained in plain words.`,
+          lockScreenText: 'A new document is in your vault',
+        },
+      });
     const dispatch = await this.closeOrder(
       actor,
       order,
@@ -430,13 +508,29 @@ export class PartnerLabResultsService {
         result,
         actor.provider,
         undefined,
-        await this.documents.brand(actor.provider),
+        await this.documents.brand(actor.provider, result.signatureRef),
+        await this.keyImages(result),
       ),
       fileName: `Preview ${order.orderNo}.pdf`,
     };
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
+
+  private async keyImages(result: LabResultDocument): Promise<ReportImage[]> {
+    const out: ReportImage[] = [];
+    for (const k of result.imagingReport?.keyImages ?? []) {
+      const jpeg = parseJpeg(await this.documents.readFile(k.fileRef));
+      if (jpeg)
+        out.push({
+          jpeg,
+          caption: k.caption,
+          forPatient: k.forPatient,
+          patientNote: k.patientNote,
+        });
+    }
+    return out;
+  }
 
   /**
    * Security & Logs trail of who put the numbers in: one row per save that

@@ -103,6 +103,14 @@ const fmtDateTime = (d?: Date | null) =>
  * the in-app notification. The vault is the patient's, so these records are
  * fully under the patient's control afterwards (share, delete, download).
  */
+/** A picture ready to print on a report. */
+export interface ReportImage {
+  jpeg: PdfJpeg;
+  caption: string;
+  forPatient: boolean;
+  patientNote: string;
+}
+
 @Injectable()
 export class PartnerDocumentsService {
   private readonly logger = new Logger(PartnerDocumentsService.name);
@@ -386,13 +394,18 @@ export class PartnerDocumentsService {
     provider: ProviderDocument,
     trendUrl?: string,
     brand?: DocBrand,
+    images: ReportImage[] = [],
   ): Buffer {
+    const scan = result.imagingReport;
+    const written = !!(scan?.findings.trim() || scan?.impression.trim());
     const pdf = this.head(
-      new PdfBuilder({ title: `Lab report ${order.orderNo}` }),
+      new PdfBuilder({
+        title: `${written ? 'Imaging' : 'Lab'} report ${order.orderNo}`,
+      }),
       provider,
       brand,
       {
-        label: 'Laboratory report',
+        label: written ? 'Imaging report' : 'Laboratory report',
         contactSubtitle: 'Diagnostic report',
         right: order.orderNo,
       },
@@ -417,7 +430,20 @@ export class PartnerDocumentsService {
         font: 'bold',
         color: [0.75, 0.2, 0.15],
       });
+    if (scan && written) {
+      pdf.heading(order.items.map((i) => i.name).join(', '), 11);
+      if (scan.indication.trim())
+        pdf.heading('Clinical indication', 10).text(scan.indication);
+      if (scan.findings.trim()) pdf.heading('Findings', 10).text(scan.findings);
+      if (scan.impression.trim())
+        pdf
+          .heading('Impression', 10)
+          .text(scan.impression, { font: 'bold' });
+      for (const i of images) pdf.image(i.jpeg, i.caption);
+    }
     for (const test of result.tests) {
+      // A written scan report replaces the empty result boxes.
+      if (written && !test.values.some((v) => v.value?.trim())) continue;
       pdf.heading(test.name, 11);
       const rowColors: (Rgb | null)[] = test.values.map((v) =>
         v.flag.startsWith('critical')
@@ -452,16 +478,41 @@ export class PartnerDocumentsService {
           `See graphs of these results alongside your earlier tests here on your phone: ${trendUrl} — you'll be asked a quick question to confirm it's you. The link works for 90 days.`,
         );
     if (result.status === 'released') {
-      pdf.signature([
-        result.releasedByName ?? 'Authorised signatory',
-        'Released for patient record',
-        fmtDateTime(result.releasedAt),
-      ]);
+      pdf.signature(
+        [
+          result.releasedByName ?? 'Authorised signatory',
+          ...(result.signerDetails ? [result.signerDetails] : []),
+          'Released for patient record',
+          fmtDateTime(result.releasedAt),
+        ],
+        brand?.signature,
+      );
     }
     return this.foot(pdf, provider)
       .footer(
-        'Reference intervals are those used by the reporting laboratory. Interpretation is for your doctor.',
+        written
+          ? 'Interpretation is for your doctor.'
+          : 'Reference intervals are those used by the reporting laboratory. Interpretation is for your doctor.',
       )
+      .build();
+  }
+
+  /** Key images for the patient, each with the radiologist's note in plain words. */
+  scanPicturesPdf(
+    order: LabOrderDocument,
+    images: ReportImage[],
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: 'Your scan in pictures' }),
+      provider,
+      brand,
+      { label: 'Your scan in pictures', right: order.orderNo },
+    ).heading(order.items.map((i) => i.name).join(', '), 11);
+    for (const i of images) pdf.image(i.jpeg, i.patientNote || i.caption);
+    return pdf
+      .footer('To help you understand your report. Talk to your doctor about it.')
       .build();
   }
 

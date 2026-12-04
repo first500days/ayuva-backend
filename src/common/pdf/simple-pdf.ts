@@ -535,6 +535,20 @@ export class PdfBuilder {
     return this;
   }
 
+  /** A picture across the page, with its caption underneath. */
+  image(image: PdfJpeg, caption?: string, maxH = 270) {
+    const w = Math.min(this.contentWidth, (image.width * maxH) / image.height);
+    const h = (image.height * w) / image.width;
+    this.ensure(h + 40);
+    const id = this.images.push(image);
+    this.y += 8;
+    this.raw(
+      `q ${n(w)} 0 0 ${n(h)} ${n(this.margin + (this.contentWidth - w) / 2)} ${n(PAGE_H - this.y - h)} cm /Im${id} Do Q`,
+    );
+    this.y += h + 8;
+    return caption ? this.text(caption) : this;
+  }
+
   /** A QR code with lines of text beside it. */
   qr(
     modules: { size: number; data: ArrayLike<number> },

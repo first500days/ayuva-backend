@@ -101,6 +101,8 @@ import { PartnerLabOrdersService } from './lab/partner-lab-orders.service';
 import { PartnerLabResultsService } from './lab/partner-lab-results.service';
 import { PartnerLabCriticalService } from './lab/partner-lab-critical.service';
 import { PartnerLabCounterService } from './lab/partner-lab-counter.service';
+import { PartnerImagingReportService } from './lab/partner-imaging-report.service';
+import { ImagingReportDto } from './lab/dto/imaging-report.dto';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
 import { ReorderStockDto } from './hospital/dto/stores.dto';
@@ -881,7 +883,67 @@ export class PartnerLabController {
     private readonly trendLinks: PartnerTrendLinksService,
     private readonly synthesis: PartnerImagingSynthesisService,
     private readonly counter: PartnerLabCounterService,
+    private readonly imagingReport: PartnerImagingReportService,
   ) {}
+
+  @Get('orders/:id/imaging-report')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  getImagingReport(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.imagingReport.get(a, id);
+  }
+
+  @Put('orders/:id/imaging-report')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiOperation({
+    summary: 'The scan report written in the viewer; signed with result/release',
+  })
+  saveImagingReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ImagingReportDto,
+  ) {
+    return this.imagingReport.save(a, id, dto);
+  }
+
+  @Post('orders/:id/key-images')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 4 * 1024 * 1024 },
+    }),
+  )
+  addKeyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('caption') caption?: string,
+  ) {
+    return this.imagingReport.addImage(a, id, file, caption);
+  }
+
+  @Get('orders/:id/key-images/:imageId')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  async keyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('imageId') imageId: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.imagingReport.image(a, id, imageId);
+    res.type('image/jpeg').set('Cache-Control', 'private, no-store').send(buffer);
+  }
+
+  @Delete('orders/:id/key-images/:imageId')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  removeKeyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('imageId') imageId: string,
+  ) {
+    return this.imagingReport.removeImage(a, id, imageId);
+  }
 
   @Post('orders/:id/trend-link')
   @HttpCode(200)

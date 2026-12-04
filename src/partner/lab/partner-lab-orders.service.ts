@@ -1221,6 +1221,7 @@ export class PartnerLabOrdersService {
       status: o.status,
       pacsUrl: o.pacsUrl ?? null,
       imaging: o.imaging.map((f) => imagingItem(f)),
+      createdAt: o.createdAt?.toISOString() ?? null,
     }));
   }
 

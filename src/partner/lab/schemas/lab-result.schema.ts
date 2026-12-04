@@ -33,6 +33,28 @@ export class ResultTest {
 }
 export const ResultTestSchema = SchemaFactory.createForClass(ResultTest);
 
+/** A slice pinned to the report as the radiologist saw it, marks included. */
+@Schema({ _id: false })
+export class KeyImage {
+  @Prop({ required: true }) id: string;
+  @Prop({ required: true }) fileRef: string;
+  @Prop({ default: '' }) caption: string;
+  // Also sent to the patient, with this note in plain words.
+  @Prop({ default: false }) forPatient: boolean;
+  @Prop({ default: '' }) patientNote: string;
+}
+export const KeyImageSchema = SchemaFactory.createForClass(KeyImage);
+
+@Schema({ _id: false })
+export class ImagingReport {
+  @Prop({ default: '' }) indication: string;
+  @Prop({ default: '' }) findings: string;
+  @Prop({ default: '' }) impression: string;
+  @Prop({ default: false }) critical: boolean;
+  @Prop({ type: [KeyImageSchema], default: [] }) keyImages: KeyImage[];
+}
+export const ImagingReportSchema = SchemaFactory.createForClass(ImagingReport);
+
 export type LabResultDocument = HydratedDocument<LabResult>;
 
 /**
@@ -84,6 +106,9 @@ export class LabResult {
   @Prop({ type: [ResultTestSchema], default: [] })
   tests: ResultTest[];
 
+  @Prop({ type: ImagingReportSchema })
+  imagingReport?: ImagingReport;
+
   // Interpretive comment written by the signing pathologist.
   @Prop({ default: '' })
   comments: string;
@@ -114,6 +139,9 @@ export class LabResult {
 
   @Prop() draftedByName?: string;
   @Prop() releasedByName?: string;
+  // The signer's qualifications, registration and signature as they were then.
+  @Prop() signerDetails?: string;
+  @Prop() signatureRef?: string;
   @Prop() releasedAt?: Date;
 
   @Prop({
