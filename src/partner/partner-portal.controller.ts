@@ -1,3 +1,5 @@
+import { InsuranceService } from '../core/insurance/insurance.service';
+import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
 import {
   BadRequestException,
   Body,
@@ -135,12 +137,15 @@ import {
   AdmitDto,
   AllocateShiftDto,
   AnalyticsQueryDto,
+  ClaimReplyDto,
   ClaimsQueryDto,
+  ClaimStageDto,
   ClaimStatusDto,
   CreateClaimDto,
   CreateWardDto,
   DischargeDto,
   RecordBillPaymentDto,
+  RefundDto,
   SaveWardLayoutDto,
   SetDietDto,
   SetBedStatusDto,
@@ -1295,6 +1300,9 @@ export class PartnerHospitalController {
     private readonly claims: PartnerClaimsService,
     private readonly analytics: PartnerAnalyticsService,
     private readonly billPayments: PartnerBillPaymentsService,
+    private readonly claimFiles: PartnerClaimFilesService,
+    private readonly linkedPatients: PartnerPatientsService,
+    private readonly patientInsurances: InsuranceService,
     private readonly readinessSvc: PartnerDischargeReadinessService,
     private readonly charges: PartnerChargesService,
   ) {}
@@ -1526,6 +1534,106 @@ export class PartnerHospitalController {
     return this.claims.update(a, id, dto);
   }
 
+  @Get('billing/stays')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Admissions a claim or payment can be linked to' })
+  stays(@PartnerCtx() a: PartnerActor) {
+    return this.wards.stays(a);
+  }
+
+  @Get('claims/:id')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({
+    summary: 'A claim with its documents, missing items and money split',
+  })
+  claim(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.claimFiles.detail(a, id);
+  }
+
+  @Get('claims/:id/packet.pdf')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Everything for the insurer as one PDF' })
+  async claimPacket(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query('only') only: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.claimFiles.packet(
+      a,
+      id,
+      only?.split(','),
+    );
+    sendFile(res, buffer, fileName);
+  }
+
+  @Post('claims/:id/files')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  addClaimFile(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.claimFiles.addFile(a, id, file);
+  }
+
+  @Delete('claims/:id/files/:fileId')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  removeClaimFile(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('fileId') fileId: string,
+  ) {
+    return this.claimFiles.removeFile(a, id, fileId);
+  }
+
+  @Post('claims/:id/reply')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Answer the insurer’s query' })
+  replyToClaim(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ClaimReplyDto,
+  ) {
+    return this.claimFiles.reply(a, id, dto.note);
+  }
+
+  @Post('claims/:id/stage')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Ask for an enhancement, or send the final bill' })
+  claimStage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ClaimStageDto,
+  ) {
+    return this.claims.nextStage(a, id, dto);
+  }
+
+  @Post('claims/:id/ask-patient')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Tell the patient their share of the bill' })
+  askPatient(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.claimFiles.askPatient(a, id);
+  }
+
+  /** Insurance the patient saved in their app, for admissions and claims. */
+  @Get('patients/:id/insurance')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  async patientInsurance(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    const patient = await this.linkedPatients.assertLinked(a, id);
+    return { insurance: await this.patientInsurances.get(patient._id) };
+  }
+
   @Post('claims/:id/status')
   @HttpCode(200)
   @RequirePerm(Perm.CLAIMS_MANAGE)
@@ -1588,6 +1696,18 @@ export class PartnerHospitalController {
     @Body() dto: RecordBillPaymentDto,
   ) {
     return this.billPayments.create(a, dto);
+  }
+
+  @Post('billing/payments/:id/refund')
+  @HttpCode(200)
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({ summary: 'Refund all or part of a desk receipt' })
+  async refundPayment(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RefundDto,
+  ) {
+    return { refundNo: await this.billPayments.refund(a, id, dto) };
   }
 
   @Post('billing/payments/:id/void')

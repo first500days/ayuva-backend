@@ -298,6 +298,8 @@ import { PartnerCaseFileService } from './hospital/partner-case-file.service';
 import { PartnerVisitsService } from './visits/partner-visits.service';
 import { PartnerErCardService } from './hospital/partner-er-card.service';
 import { PartnerPharmacySalesService } from './hospital/partner-pharmacy-sales.service';
+import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
+import { InsuranceModule } from '../core/insurance/insurance.module';
 import {
   EmergencyContact,
   EmergencyContactSchema,
@@ -332,6 +334,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     SharingModule,
     AiInteractionLogModule,
     PartnerNotifyModule,
+    InsuranceModule,
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
       { name: Provider.name, schema: ProviderSchema },
@@ -442,6 +445,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerVisitsService,
     PartnerErCardService,
     PartnerPharmacySalesService,
+    PartnerClaimFilesService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,

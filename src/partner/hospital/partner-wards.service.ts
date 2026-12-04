@@ -282,6 +282,23 @@ export class PartnerWardsService {
     return rows.map((a) => this.admissionResponse(a, claims.get(a.id) ?? null));
   }
 
+  /** Who was admitted and when, for billing staff, who can't open the wards. */
+  async stays(actor: PartnerActor) {
+    const rows = await this.admissionModel
+      .find({ providerId: actor.provider._id })
+      .sort({ admittedAt: -1 })
+      .limit(300)
+      .select('admissionNo patientId patientName status')
+      .exec();
+    return rows.map((a) => ({
+      id: a.id as string,
+      admissionNo: a.admissionNo,
+      patientId: a.patientId?.toString() ?? null,
+      patientName: a.patientName,
+      status: a.status,
+    }));
+  }
+
   async getAdmission(actor: PartnerActor, id: string) {
     const a = await this.loadAdmission(actor, id);
     const claims = await this.claims.latestByAdmission(actor.provider._id, [

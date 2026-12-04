@@ -33,7 +33,13 @@ import {
   PartnerAdmissionChargeDocument,
 } from './schemas/admission-charge.schema';
 import {
+  ClaimStatus,
+  InsuranceClaim,
+  InsuranceClaimDocument,
+} from './schemas/insurance-claim.schema';
+import {
   BillPaymentDocument,
+  DeskPaymentMethod,
   PartnerBillPayment,
 } from './schemas/bill-payment.schema';
 import {
@@ -79,6 +85,8 @@ export class PartnerChargesService {
     private readonly admissionModel: Model<AdmissionDocument>,
     @InjectModel(PartnerBillPayment.name)
     private readonly paymentModel: Model<BillPaymentDocument>,
+    @InjectModel(InsuranceClaim.name)
+    private readonly claimModel: Model<InsuranceClaimDocument>,
     @InjectModel(PartnerPatientIntake.name)
     private readonly intakeModel: Model<PartnerPatientIntakeDocument>,
     private readonly documents: PartnerDocumentsService,
@@ -436,7 +444,15 @@ export class PartnerChargesService {
   // ── helpers ─────────────────────────────────────────────────────────────
 
   private async summary(actor: PartnerActor, a: AdmissionDocument) {
-    const [charges, payments, intake] = await Promise.all([
+    const [claim, charges, payments, intake] = await Promise.all([
+      this.claimModel
+        .findOne({
+          providerId: actor.provider._id,
+          admissionId: a._id,
+          status: { $ne: ClaimStatus.REJECTED },
+        })
+        .sort({ createdAt: -1 })
+        .exec(),
       this.chargeModel
         .find({ providerId: actor.provider._id, admissionId: a._id })
         .sort({ givenAt: 1, createdAt: 1 })
@@ -465,7 +481,18 @@ export class PartnerChargesService {
     const paid = round2(
       payments.reduce((n, p) => n + p.total - (p.refunded ?? 0), 0),
     );
+    const balance = round2(total - paid);
+    const fromInsurer = payments
+      .flatMap((p) => p.parts)
+      .filter((x) => x.method === DeskPaymentMethod.INSURANCE)
+      .reduce((n, x) => n + x.amount, 0);
+    const insurerDue = Math.min(
+      Math.max(0, balance),
+      Math.max(0, round2((claim?.amountApproved ?? 0) - fromInsurer)),
+    );
     return {
+      insurerDue,
+      patientDue: round2(Math.max(0, balance - insurerDue)),
       admissionId: a.id,
       admissionNo: a.admissionNo,
       patientName: a.patientName,
@@ -524,7 +551,7 @@ export class PartnerChargesService {
       tax,
       total,
       paid,
-      balance: round2(total - paid),
+      balance,
     };
   }
 

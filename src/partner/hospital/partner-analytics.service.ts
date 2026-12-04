@@ -558,10 +558,20 @@ export class PartnerAnalyticsService {
       this.txModel
         .find({
           providerId,
-          status: TransactionStatus.SUCCESSFUL,
+          status: {
+            $in: [
+              TransactionStatus.SUCCESSFUL,
+              TransactionStatus.PARTIALLY_REFUNDED,
+            ],
+          },
           paidAt: { $gte: since < monthStart ? since : monthStart },
         })
-        .exec(),
+        .exec()
+        // Every total and share below is of what was kept.
+        .then((rows) => {
+          for (const t of rows) t.amount -= t.refundAmount ?? 0;
+          return rows;
+        }),
       this.txModel.aggregate<{ _id: string; total: number; n: number }>([
         { $match: { providerId, createdAt: { $gte: since } } },
         {

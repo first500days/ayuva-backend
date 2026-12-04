@@ -1,3 +1,5 @@
+import type { InsuranceClaimDocument } from '../hospital/schemas/insurance-claim.schema';
+import type { CaseEntryDocument } from '../hospital/schemas/case-file.schema';
 import type { DispenseDocument } from '../hospital/schemas/dispense.schema';
 import type { AppointmentDocument } from '../../core/appointments/schemas/appointment.schema';
 import type { VisitView } from '../visits/visit-view';
@@ -626,6 +628,85 @@ export class PartnerDocumentsService {
     return this.foot(pdf, provider)
       .footer('Interpretation is for your doctor.')
       .build();
+  }
+
+  /** First page of the packet sent to an insurer. */
+  claimCoverPdf(
+    c: InsuranceClaimDocument,
+    enclosed: string[],
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: `Claim ${c.claimNo}` }),
+      provider,
+      brand,
+      { label: 'Insurance claim', right: c.claimNo },
+    )
+      .keyValues(
+        [
+          ['Patient', c.patientName],
+          ['Insurer', c.payer],
+          ['TPA', c.tpaName ?? '—'],
+          ['Policy number', c.policyNumber ?? '—'],
+          ['Pre-authorisation', c.preAuthId ?? '—'],
+          [
+            'Claim type',
+            c.claimType === 'cashless' ? 'Cashless' : 'Reimbursement',
+          ],
+          ['Amount claimed', `Rs. ${c.amountClaimed.toFixed(2)}`],
+          ['Date', fmtDateTime(new Date())],
+        ],
+        2,
+      )
+      .heading('Enclosed');
+    enclosed.forEach((name, i) => pdf.text(`${i + 1}. ${name}`));
+    return pdf.footer('Confidential. For the insurer only.').build();
+  }
+
+  /** Signed consultation notes and ward rounds, oldest first. */
+  doctorNotesPdf(
+    patientName: string,
+    notes: ConsultationNoteDocument[],
+    rounds: CaseEntryDocument[],
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: 'Doctors’ notes' }),
+      provider,
+      brand,
+      { label: 'Doctors’ notes', right: patientName },
+    );
+    const rows = [
+      ...notes.map((n) => ({
+        at: n.signedAt!,
+        by: n.authorName,
+        text: [
+          n.diagnoses.length &&
+            `Diagnosis: ${n.diagnoses.map((x) => `${x.display} (${x.icd11})`).join(', ')}`,
+          n.sections.chiefComplaint && `Complaint: ${n.sections.chiefComplaint}`,
+          n.sections.assessment && `Assessment: ${n.sections.assessment}`,
+          n.sections.plan && `Plan: ${n.sections.plan}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      })),
+      ...rounds.map((e) => ({
+        at: e.at,
+        by: e.byName,
+        text: [e.title, e.text].filter(Boolean).join('\n'),
+      })),
+    ].sort((x, y) => x.at.getTime() - y.at.getTime());
+    for (const r of rows) {
+      pdf.text(`${fmtDateTime(r.at)} · ${r.by}`, {
+        size: 8.5,
+        font: 'bold',
+        gapAfter: 2,
+      });
+      pdf.text(r.text, { gapAfter: 8 });
+    }
+    return pdf.footer('Confidential medical record.').build();
   }
 
   /** A pharmacy hand-over as an itemised bill. MRP includes GST. */

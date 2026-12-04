@@ -37,7 +37,10 @@ export class AdminPaymentsService {
     }
 
     const refundAmount = dto.amount ?? transaction.amount;
-    transaction.status = TransactionStatus.REFUNDED;
+    transaction.status =
+      refundAmount < transaction.amount
+        ? TransactionStatus.PARTIALLY_REFUNDED
+        : TransactionStatus.REFUNDED;
     transaction.refundedAt = new Date();
     transaction.refundAmount = refundAmount;
     transaction.refundReason = dto.reason;

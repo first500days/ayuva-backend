@@ -487,6 +487,39 @@ export class UpdateClaimDto {
   notes?: string;
 }
 
+export class ClaimStageDto {
+  @ApiProperty({ enum: ['enhancement', 'final'] })
+  @IsIn(['enhancement', 'final'])
+  stage: 'enhancement' | 'final';
+
+  @ApiProperty({ description: 'The new total asked of the insurer' })
+  @IsNumber()
+  @Min(1)
+  amountClaimed: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class ClaimReplyDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  note: string;
+}
+
+export class RefundDto {
+  @ApiProperty() @IsNumber() @Min(0.01) amount: number;
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'bank_transfer'] })
+  @IsIn(['cash', 'card', 'upi', 'bank_transfer'])
+  method: DeskPaymentMethod;
+  @ApiProperty() @IsString() @MinLength(3) @MaxLength(300) reason: string;
+}
+
 export class ClaimStatusDto {
   @ApiProperty({ enum: ClaimStatus }) @IsEnum(ClaimStatus) status: ClaimStatus;
   @ApiPropertyOptional()
