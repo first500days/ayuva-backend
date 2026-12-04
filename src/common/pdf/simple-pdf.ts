@@ -535,6 +535,41 @@ export class PdfBuilder {
     return this;
   }
 
+  /** A QR code with lines of text beside it. */
+  qr(
+    modules: { size: number; data: ArrayLike<number> },
+    lines: string[],
+    side = 96,
+  ) {
+    this.ensure(side + 12);
+    const cell = side / modules.size;
+    const top = PAGE_H - this.y;
+    for (let i = 0; i < modules.data.length; i++)
+      if (modules.data[i])
+        this.rect(
+          this.margin + (i % modules.size) * cell,
+          top - (Math.floor(i / modules.size) + 1) * cell,
+          // A hair wider, so no light lines show between squares.
+          cell + 0.1,
+          cell + 0.1,
+          COLORS.ink,
+        );
+    lines.forEach((l, i) =>
+      this.raw(
+        this.textOp(
+          l,
+          this.margin + side + 18,
+          top - 24 - i * 16,
+          i === 0 ? 13 : 10,
+          i === 0 ? 'bold' : 'regular',
+          i === 0 ? COLORS.ink : COLORS.muted,
+        ),
+      ),
+    );
+    this.y += side + 12;
+    return this;
+  }
+
   /**
    * A signature block: a rule with the signer's details beneath it,
    * right-aligned, and the signer's signature image above the rule if given.

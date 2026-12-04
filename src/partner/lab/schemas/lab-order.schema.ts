@@ -133,6 +133,7 @@ export class LabPayment {
   @Prop({ default: 'unpaid' }) status: string;
   @Prop() method?: string;
   @Prop() paidAt?: Date;
+  @Prop() receiptNo?: string;
 }
 export const LabPaymentSchema = SchemaFactory.createForClass(LabPayment);
 

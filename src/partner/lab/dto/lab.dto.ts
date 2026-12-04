@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import { DeskPaymentMethod } from '../../hospital/schemas/bill-payment.schema';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -300,6 +301,23 @@ export class AdjustStockDto {
   note?: string;
 }
 
+export class LabPaymentDto {
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'insurance'] })
+  @IsIn([
+    DeskPaymentMethod.CASH,
+    DeskPaymentMethod.CARD,
+    DeskPaymentMethod.UPI,
+    DeskPaymentMethod.INSURANCE,
+  ])
+  method: DeskPaymentMethod;
+
+  @ApiPropertyOptional({ description: 'Card slip or UPI number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+}
+
 export class CreateLabOrderDto {
   @ApiProperty() @IsMongoId() patientId: string;
 
@@ -332,6 +350,12 @@ export class CreateLabOrderDto {
   @IsString()
   @MaxLength(1000)
   notes?: string;
+
+  @ApiPropertyOptional({ type: LabPaymentDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LabPaymentDto)
+  payment?: LabPaymentDto;
 }
 
 export class UpdateLabOrderDto {
@@ -410,6 +434,11 @@ export class LabOrdersQueryDto {
   assigned?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) q?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() patientId?: string;
+
+  @ApiPropertyOptional({ enum: ['unpaid'] })
+  @IsOptional()
+  @IsIn(['unpaid'])
+  payment?: 'unpaid';
 }
 
 export class ResultValueDto {

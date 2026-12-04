@@ -164,6 +164,11 @@ export class PartnerLabOrdersService {
     const filter: Record<string, unknown> = { providerId: actor.provider._id };
     if (q.status === 'open') filter.status = { $in: OPEN };
     else if (q.status) filter.status = q.status;
+    if (q.payment === 'unpaid') {
+      filter['payment.status'] = 'unpaid';
+      filter.total = { $gt: 0 };
+      if (!q.status) filter.status = { $ne: LabOrderStatus.CANCELLED };
+    }
     if (q.patientId) filter.patientId = new Types.ObjectId(q.patientId);
     if (q.assigned === 'me') {
       filter.$or = [
@@ -395,7 +400,12 @@ export class PartnerLabOrdersService {
     if (dto.pacsUrl !== undefined)
       order.pacsUrl = changes.pacsUrl = dto.pacsUrl || undefined;
     if (dto.paymentStatus) {
+      if (order.payment?.receiptNo && dto.paymentStatus !== 'paid')
+        throw new BadRequestException(
+          'This order has a receipt. Refund it under Billing instead',
+        );
       order.payment = {
+        receiptNo: order.payment?.receiptNo,
         status: dto.paymentStatus,
         method: dto.paymentMethod ?? order.payment?.method,
         paidAt:
@@ -1416,6 +1426,7 @@ export class PartnerLabOrdersService {
         status: o.payment?.status ?? 'unpaid',
         method: o.payment?.method ?? null,
         paidAt: o.payment?.paidAt?.toISOString() ?? null,
+        receiptNo: o.payment?.receiptNo ?? null,
       },
       notes: o.notes,
       history: o.statusHistory.map((h) => ({

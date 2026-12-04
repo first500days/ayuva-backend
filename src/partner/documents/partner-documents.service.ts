@@ -823,6 +823,64 @@ export class PartnerDocumentsService {
       .build();
   }
 
+  /** A diagnostic order as an itemised bill, with the slip for the collection counter. */
+  labSlipPdf(
+    o: LabOrderDocument,
+    qr: { size: number; data: ArrayLike<number> },
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const rs = (n = 0) => `Rs. ${n.toFixed(2)}`;
+    const paid = o.payment?.status === 'paid';
+    const method = { upi: 'UPI' }[o.payment?.method ?? ''] ?? o.payment?.method;
+    return this.head(
+      new PdfBuilder({ title: `Bill ${o.orderNo}` }),
+      provider,
+      brand,
+      {
+        label: paid ? 'Receipt' : 'Bill',
+        right: o.payment?.receiptNo ?? o.orderNo,
+      },
+    )
+      .keyValues(
+        [
+          ['Patient', o.patientName],
+          ['Order', o.orderNo],
+          ['Date', fmtDateTime(o.payment?.paidAt ?? o.createdAt)],
+          [
+            'Payment',
+            paid
+              ? `Paid${method ? `, ${method}` : ''}`
+              : o.payment?.status === 'waived'
+                ? 'No charge'
+                : 'To be paid',
+          ],
+        ],
+        2,
+      )
+      .heading('Tests')
+      .table(
+        [
+          { header: 'Test', width: 0.6 },
+          { header: 'Code', width: 0.2 },
+          { header: 'Amount', width: 0.2, align: 'right' },
+        ],
+        o.items.map((i) => [i.name, i.code, rs(i.price)]),
+      )
+      .keyValues([['Total', rs(o.total)]], 2)
+      .space(14)
+      .hr()
+      .space(10)
+      .qr(qr, [
+        o.orderNo,
+        o.patientName,
+        'Show this at the collection counter.',
+        ...(o.dueAt ? [`Report expected by ${fmtDateTime(o.dueAt)}`] : []),
+      ])
+      .footer('Issued via Ayuva Partner Portal.')
+      .build();
+  }
+
   /** The Schedule H1 and X register, one row per medicine handed over. */
   controlledRegisterPdf(
     rows: {

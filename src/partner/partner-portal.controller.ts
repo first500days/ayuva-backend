@@ -100,6 +100,7 @@ import { PartnerLabInventoryService } from './lab/partner-lab-inventory.service'
 import { PartnerLabOrdersService } from './lab/partner-lab-orders.service';
 import { PartnerLabResultsService } from './lab/partner-lab-results.service';
 import { PartnerLabCriticalService } from './lab/partner-lab-critical.service';
+import { PartnerLabCounterService } from './lab/partner-lab-counter.service';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
 import { ReorderStockDto } from './hospital/dto/stores.dto';
@@ -112,6 +113,7 @@ import {
   CreateCatalogItemDto,
   CreateInventoryItemDto,
   CreateLabOrderDto,
+  LabPaymentDto,
   CriticalCalloutDto,
   ImagingMeasurementDto,
   ImagingSynthesisDto,
@@ -878,6 +880,7 @@ export class PartnerLabController {
     private readonly critical: PartnerLabCriticalService,
     private readonly trendLinks: PartnerTrendLinksService,
     private readonly synthesis: PartnerImagingSynthesisService,
+    private readonly counter: PartnerLabCounterService,
   ) {}
 
   @Post('orders/:id/trend-link')
@@ -1066,7 +1069,31 @@ export class PartnerLabController {
   @Post('orders')
   @RequirePerm(Perm.LAB_ORDERS_MANAGE)
   createOrder(@PartnerCtx() a: PartnerActor, @Body() dto: CreateLabOrderDto) {
-    return this.orders.create(a, dto);
+    return this.counter.create(a, dto);
+  }
+
+  @Post('orders/:id/payment')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: 'Take payment for an order and give a receipt' })
+  payOrder(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: LabPaymentDto,
+  ) {
+    return this.counter.pay(a, id, dto);
+  }
+
+  @Get('orders/:id/slip.pdf')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({ summary: 'Itemised bill with the collection slip' })
+  async orderSlip(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.counter.slip(a, id);
+    sendFile(res, buffer, fileName);
   }
 
   @Patch('orders/:id')
