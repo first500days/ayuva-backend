@@ -1,3 +1,10 @@
+import { PartnerSafetyService } from '../clinical/partner-safety.service';
+import {
+  CONTROLLED,
+  PartnerPharmacySalesService,
+} from './partner-pharmacy-sales.service';
+import { saleMoney } from './pharmacy-money';
+import { asBatch } from './partner-stock.service';
 import {
   BadRequestException,
   ConflictException,
@@ -35,7 +42,7 @@ import {
 } from './schemas/admission.schema';
 import { DispenseDto, PharmacyQueueQueryDto } from './dto/stores.dto';
 import { matchScore } from './medicine-match';
-import { usableQuantity } from './stock';
+import { planIssue, usableQuantity } from './stock';
 import { dayKey } from './clock';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -58,6 +65,8 @@ export class PartnerPharmacyService {
     @InjectModel(PartnerAdmission.name)
     private readonly admissionModel: Model<AdmissionDocument>,
     private readonly stock: PartnerStockService,
+    private readonly sales: PartnerPharmacySalesService,
+    private readonly safety: PartnerSafetyService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
   ) {}
@@ -116,7 +125,46 @@ export class PartnerPharmacyService {
       .find({ prescriptionId: rx._id })
       .sort({ createdAt: 1 })
       .exec();
-    return this.row(rx, dispenses, await this.stockForMatching(actor));
+    const row = this.row(rx, dispenses, await this.stockForMatching(actor));
+    return {
+      ...row,
+      // Only while something is still to be handed over.
+      warnings:
+        row.status === 'dispensed'
+          ? []
+          : await this.warnings(
+              actor,
+              rx,
+              row.lines.filter((l) => !l.resolved),
+            ),
+      inpatient: !!(await this.stay(actor, rx)),
+    };
+  }
+
+  /** Allergies, interactions and lab cautions, against everything the patient takes. */
+  private async warnings(
+    actor: PartnerActor,
+    rx: PrescriptionDocument,
+    items: { medicine: string; strength?: string | null }[],
+  ) {
+    const { warnings } = await this.safety.review(
+      actor,
+      rx.patientId,
+      items,
+      rx._id,
+    );
+    return warnings;
+  }
+
+  private stay(actor: PartnerActor, rx: PrescriptionDocument) {
+    return this.admissionModel
+      .findOne({
+        providerId: actor.provider._id,
+        patientId: rx.patientId,
+        status: AdmissionStatus.ADMITTED,
+      })
+      .select('_id')
+      .exec();
   }
 
   /** Pharmacy items whose name or generic matches, for choosing what to supply. */
@@ -168,6 +216,37 @@ export class PartnerPharmacyService {
       }
     }
 
+    const supplied = dto.lines.filter((l) => l.itemId && l.quantity);
+    const items = await this.itemModel
+      .find({ _id: { $in: supplied.map((l) => l.itemId!) } })
+      .exec();
+    if (supplied.length && !dto.acknowledgeWarnings) {
+      const serious = (
+        await this.warnings(
+          actor,
+          rx,
+          items.map((i) => ({
+            medicine: [i.name, i.genericName].filter(Boolean).join(' '),
+            strength: i.strength,
+          })),
+        )
+      ).filter((w) => ['contraindicated', 'major'].includes(w.severity));
+      if (serious.length)
+        throw new ConflictException(
+          `SAFETY: ${serious.map((w) => w.message).join(' ')}`,
+        );
+    }
+    if (items.some((i) => CONTROLLED.includes(i.schedule ?? ''))) {
+      if (!rx.doctorRegistrationNumber)
+        throw new BadRequestException(
+          'A Schedule H1 or X medicine needs the doctor’s registration number on the prescription',
+        );
+      if (!dto.patientIdSeen)
+        throw new BadRequestException(
+          'Check the patient’s ID and enter it for a Schedule H1 or X medicine',
+        );
+    }
+
     // Take every line's stock first; if any line fails, put back what was taken.
     const taken: { rxIndex: number; t: TakenStock }[] = [];
     try {
@@ -193,8 +272,9 @@ export class PartnerPharmacyService {
     const lines: DispenseLine[] = dto.lines.map((l) => {
       const prescribed = rx.items[l.rxIndex];
       const got = taken.find((x) => x.rxIndex === l.rxIndex)?.t;
+      let gross = 0;
       const batches = (got?.picks ?? []).map((p) => {
-        if (p.mrp) amount += p.mrp * p.quantity;
+        gross += (p.mrp ?? 0) * p.quantity;
         return {
           batchNo: p.batchNo,
           expiryDate: p.expiryDate ?? undefined,
@@ -202,7 +282,13 @@ export class PartnerPharmacyService {
           mrp: p.mrp,
         };
       });
+      const money = saleMoney(gross, got?.item.taxPct);
+      amount += money.total;
       return {
+        schedule: got?.item.schedule,
+        taxPct: got?.item.taxPct,
+        tax: money.tax,
+        total: money.total,
         rxIndex: l.rxIndex,
         medicine: prescribed.medicine,
         itemId: got?.item._id,
@@ -219,14 +305,7 @@ export class PartnerPharmacyService {
     });
 
     // An inpatient's medicines are listed on their case file.
-    const stay = await this.admissionModel
-      .findOne({
-        providerId: actor.provider._id,
-        patientId: rx.patientId,
-        status: AdmissionStatus.ADMITTED,
-      })
-      .select('_id')
-      .exec();
+    const stay = await this.stay(actor, rx);
     let created: DispenseDocument;
     try {
       created = await this.dispenseModel.create({
@@ -240,6 +319,9 @@ export class PartnerPharmacyService {
         lines,
         amount: Math.round(amount * 100) / 100,
         note: dto.note || undefined,
+        doctorName: rx.doctorName,
+        doctorRegistration: rx.doctorRegistrationNumber,
+        patientIdSeen: dto.patientIdSeen || undefined,
         byMemberId: actor.member._id,
         byName: actor.member.fullName,
       });
@@ -253,6 +335,7 @@ export class PartnerPharmacyService {
         ref: { type: 'prescription', id: rx.id, label: rx.rxNumber ?? 'E-Rx' },
         patientName: rx.patientName,
       });
+    await this.sales.settle(actor, created, rx, dto.bill);
     await this.audit.record({
       actorId: actor.userId,
       action: AuditAction.PARTNER_PHARMACY_DISPENSE,
@@ -304,16 +387,7 @@ export class PartnerPharmacyService {
   }
 
   private option(i: StockItemDocument, today: Date) {
-    const usable = usableQuantity(
-      i.batches.map((b) => ({
-        id: b._id.toString(),
-        batchNo: b.batchNo,
-        expiryDate: b.expiryDate ?? null,
-        quantity: b.quantity,
-        receivedAt: b.receivedAt,
-      })),
-      today,
-    );
+    const usable = usableQuantity(i.batches.map(asBatch), today);
     return {
       itemId: i.id,
       name: i.name,
@@ -323,6 +397,12 @@ export class PartnerPharmacyService {
       schedule: i.schedule ?? null,
       unit: i.unit,
       usable,
+      // What the next unit costs the patient.
+      mrp:
+        planIssue(i.batches.map(asBatch), 1, today).picks.map(
+          (p) =>
+            i.batches.find((b) => b._id.toString() === p.batchId)?.mrp ?? null,
+        )[0] ?? null,
     };
   }
 
@@ -389,6 +469,8 @@ export class PartnerPharmacyService {
         at: d.createdAt?.toISOString() ?? null,
         byName: d.byName ?? null,
         amount: d.amount,
+        billedTo: d.billedTo ?? null,
+        receiptNo: d.receiptNo ?? null,
         note: d.note ?? null,
         lines: d.lines.map((l) => ({
           rxIndex: l.rxIndex,
@@ -405,6 +487,7 @@ export class PartnerPharmacyService {
           complete: l.complete,
           notSupplied: l.notSupplied ?? null,
           substituted: l.substituted,
+          returned: l.returned ?? 0,
         })),
       })),
     };

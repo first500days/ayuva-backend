@@ -47,19 +47,7 @@ import { PartnerCaseFileService } from './partner-case-file.service';
 import { PartnerChargesService } from './partner-charges.service';
 import { PartnerConsentsService } from './partner-consents.service';
 import { PartnerWardsService } from './partner-wards.service';
-
-function sendPdf(
-  res: Response,
-  { buffer, fileName }: { buffer: Buffer; fileName: string },
-) {
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `inline; filename="${fileName.replace(/["\r\n]/g, '')}"`,
-  );
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(buffer);
-}
+import { sendPdf } from './send-pdf';
 
 /** Inpatient case file: one stay's record, consents and printing (hospitals). */
 @ApiTags('Partner - Inpatient case file')

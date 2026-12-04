@@ -26,6 +26,7 @@ import {
 } from '../rbac/partner-perm.guard';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
+import { sendPdf } from '../hospital/send-pdf';
 import { PartnerVisitsService } from './partner-visits.service';
 import {
   CheckInDto,
@@ -101,14 +102,7 @@ export class PartnerVisitsController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const { buffer, fileName } = await this.visits.visitFilePdf(a, id);
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${fileName.replace(/["\r\n]/g, '')}"`,
-    );
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(buffer);
+    sendPdf(res, await this.visits.visitFilePdf(a, id));
   }
 }
 

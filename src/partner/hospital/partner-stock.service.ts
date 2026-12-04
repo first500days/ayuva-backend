@@ -144,6 +144,8 @@ export class PartnerStockService {
       form: dto.form || undefined,
       strength: dto.strength || undefined,
       schedule: pharmacy ? dto.schedule : undefined,
+      taxPct: dto.taxPct,
+      coldChain: dto.coldChain,
       category: pharmacy ? 'medicine' : (dto.category ?? 'consumable'),
       serialised: !pharmacy && !!dto.serialised,
       unit: dto.unit || 'units',
@@ -572,6 +574,49 @@ export class PartnerStockService {
     await this.moveModel.insertMany(rows.reverse());
   }
 
+  /** Unopened units come back to the batches they left, newest expiry first. */
+  async putBack(
+    actor: PartnerActor,
+    store: StoreKind,
+    itemId: string,
+    from: { batchNo: string; quantity: number }[],
+    quantity: number,
+    ref: StockRef,
+    note: string,
+  ) {
+    const item = await this.load(actor, store, itemId);
+    let left = quantity;
+    for (const f of [...from].reverse()) {
+      const n = Math.min(left, f.quantity);
+      if (n <= 0) continue;
+      const batch = item.batches.find((b) => b.batchNo === f.batchNo);
+      if (!batch)
+        throw new NotFoundException(`Batch ${f.batchNo} is no longer listed`);
+      await this.itemModel.updateOne(
+        { _id: item._id, 'batches._id': batch._id },
+        { $inc: { 'batches.$.quantity': n, quantity: n } },
+      );
+      const fresh = await this.load(actor, store, itemId);
+      await this.moveModel.create({
+        providerId: actor.provider._id,
+        store,
+        itemId: item._id,
+        itemName: item.name,
+        batchNo: batch.batchNo,
+        expiryDate: batch.expiryDate,
+        delta: n,
+        balance: fresh.quantity,
+        reason: 'returned',
+        ref,
+        note,
+        byMemberId: actor.member._id,
+        byName: actor.member.fullName,
+      });
+      left -= n;
+    }
+    this.live.publish(actor.provider._id, 'pharmacy');
+  }
+
   /** Central supply: issue to a department, ward, theatre or patient. */
   async issue(
     actor: PartnerActor,
@@ -723,6 +768,8 @@ export class PartnerStockService {
       form: i.form ?? null,
       strength: i.strength ?? null,
       schedule: i.schedule ?? null,
+      taxPct: i.taxPct ?? null,
+      coldChain: !!i.coldChain,
       category: i.category,
       serialised: i.serialised,
       unit: i.unit,
@@ -763,6 +810,7 @@ export class PartnerStockService {
         invoiceNo: b.invoiceNo ?? null,
         receivedAt: b.receivedAt.toISOString(),
         serials: b.serials ?? [],
+        recallReason: b.recalledAt ? (b.recallReason ?? 'Recalled') : null,
       })),
       updatedAt: i.updatedAt?.toISOString() ?? null,
     };
@@ -792,13 +840,14 @@ export class PartnerStockService {
   }
 }
 
-function asBatch(b: StockBatch): BatchLike {
+export function asBatch(b: StockBatch): BatchLike {
   return {
     id: b._id.toString(),
     batchNo: b.batchNo,
     expiryDate: b.expiryDate ?? null,
     quantity: b.quantity,
     receivedAt: b.receivedAt,
+    recalled: !!b.recalledAt,
   };
 }
 

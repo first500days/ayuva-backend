@@ -1,3 +1,4 @@
+import type { DispenseLine } from './schemas/dispense.schema';
 import {
   BadRequestException,
   ConflictException,
@@ -244,6 +245,64 @@ export class PartnerChargesService {
     return this.summary(actor, a);
   }
 
+  /** A medicine the pharmacy handed over for an inpatient, at its own price. */
+  async addPharmacyLine(
+    actor: PartnerActor,
+    admissionId: Types.ObjectId,
+    l: DispenseLine,
+    dispenseNo: string,
+  ): Promise<Types.ObjectId> {
+    const quantity = l.quantity - (l.returned ?? 0);
+    const share = quantity / Math.max(1, l.quantity);
+    const total = round2((l.total ?? 0) * share);
+    const tax = round2((l.tax ?? 0) * share);
+    const a = await this.loadAdmission(actor, admissionId.toString());
+    const c = await this.chargeModel.create({
+      providerId: actor.provider._id,
+      admissionId: a._id,
+      patientId: a.patientId,
+      name: l.itemName ?? l.medicine,
+      category: 'medicine',
+      unit: l.unit ?? 'each',
+      quantity,
+      unitPrice: round2((total - tax) / Math.max(1, quantity)),
+      taxPct: l.taxPct ?? 0,
+      amount: round2(total - tax),
+      tax,
+      total,
+      givenAt: new Date(),
+      note: `Pharmacy ${dispenseNo}`,
+      addedByMemberId: actor.member._id,
+      addedByName: actor.member.fullName,
+    });
+    return c._id;
+  }
+
+  /** Some of it came back: the old line is voided and what was kept is charged. */
+  async reducePharmacyLine(
+    actor: PartnerActor,
+    chargeId: Types.ObjectId,
+    l: DispenseLine,
+    reason: string,
+  ): Promise<Types.ObjectId | undefined> {
+    const c = await this.chargeModel
+      .findOne({ _id: chargeId, providerId: actor.provider._id })
+      .exec();
+    if (!c || c.voidedAt) return undefined;
+    c.voidedAt = new Date();
+    c.voidedByName = actor.member.fullName;
+    c.voidReason = reason;
+    await c.save();
+    return l.quantity > (l.returned ?? 0)
+      ? this.addPharmacyLine(
+          actor,
+          c.admissionId,
+          l,
+          (c.note ?? '').replace('Pharmacy ', ''),
+        )
+      : undefined;
+  }
+
   async voidCharge(actor: PartnerActor, chargeId: string, dto: VoidChargeDto) {
     this.need(actor, CAN_CHARGE, 'void charges');
     const c = await this.chargeModel
@@ -301,7 +360,14 @@ export class PartnerChargesService {
               voidedAt: { $exists: false },
             },
           },
-          { $group: { _id: '$admissionId', total: { $sum: '$total' } } },
+          {
+            $group: {
+              _id: '$admissionId',
+              total: {
+                $sum: { $subtract: ['$total', { $ifNull: ['$refunded', 0] }] },
+              },
+            },
+          },
         ])
         .exec(),
       this.admissionModel
@@ -396,7 +462,9 @@ export class PartnerChargesService {
     const subtotal = round2(live.reduce((n, c) => n + c.amount, 0));
     const tax = round2(live.reduce((n, c) => n + c.tax, 0));
     const total = round2(subtotal + tax);
-    const paid = round2(payments.reduce((n, p) => n + p.total, 0));
+    const paid = round2(
+      payments.reduce((n, p) => n + p.total - (p.refunded ?? 0), 0),
+    );
     return {
       admissionId: a.id,
       admissionNo: a.admissionNo,
@@ -450,7 +518,7 @@ export class PartnerChargesService {
         receiptNo: p.receiptNo,
         receivedAt: p.receivedAt.toISOString(),
         methods: p.parts.map((x) => x.method.replace(/_/g, ' ')).join(' + '),
-        total: p.total,
+        total: round2(p.total - (p.refunded ?? 0)),
       })),
       subtotal,
       tax,

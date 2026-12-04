@@ -31,6 +31,16 @@ export class DispenseLine {
   @Prop() notSupplied?: string;
   // The pharmacist supplied a different brand / product than written.
   @Prop({ default: false }) substituted: boolean;
+
+  @Prop() schedule?: string;
+  // What it cost the patient, GST included.
+  @Prop() taxPct?: number;
+  @Prop() tax?: number;
+  @Prop() total?: number;
+  // The line on the ward bill.
+  @Prop({ type: SchemaTypes.ObjectId }) chargeId?: Types.ObjectId;
+  // Units brought back unopened.
+  @Prop() returned?: number;
 }
 export const DispenseLineSchema = SchemaFactory.createForClass(DispenseLine);
 
@@ -77,6 +87,17 @@ export class Dispense {
 
   // Sum of quantity × MRP where the batch has an MRP.
   @Prop({ default: 0 }) amount: number;
+
+  // How it was paid for, when it was.
+  @Prop({ type: String, enum: ['counter', 'ward'] })
+  billedTo?: 'counter' | 'ward';
+  @Prop({ type: SchemaTypes.ObjectId }) receiptId?: Types.ObjectId;
+  @Prop() receiptNo?: string;
+
+  // Controlled drugs register: the prescriber, and the ID the pharmacist saw.
+  @Prop() doctorName?: string;
+  @Prop() doctorRegistration?: string;
+  @Prop({ trim: true }) patientIdSeen?: string;
 
   @Prop({ trim: true }) note?: string;
 

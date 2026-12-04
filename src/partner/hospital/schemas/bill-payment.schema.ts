@@ -40,6 +40,19 @@ export class BillPaymentPart {
 export const BillPaymentPartSchema =
   SchemaFactory.createForClass(BillPaymentPart);
 
+/** Money given back against a receipt. The receipt itself never changes. */
+@Schema({ _id: false })
+export class BillRefund {
+  @Prop({ required: true }) refundNo: string;
+  @Prop({ required: true, min: 0 }) amount: number;
+  @Prop({ type: String, enum: DeskPaymentMethod, required: true })
+  method: DeskPaymentMethod;
+  @Prop({ required: true, trim: true }) reason: string;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+}
+export const BillRefundSchema = SchemaFactory.createForClass(BillRefund);
+
 export type BillPaymentDocument = HydratedDocument<PartnerBillPayment>;
 
 /**
@@ -78,6 +91,13 @@ export class PartnerBillPayment {
   // Sum of the parts.
   @Prop({ required: true, min: 0 })
   total: number;
+
+  @Prop({ type: [BillRefundSchema], default: [] })
+  refunds: BillRefund[];
+
+  // Sum of the refunds.
+  @Prop({ default: 0, min: 0 })
+  refunded: number;
 
   @Prop({ required: true })
   receivedAt: Date;

@@ -582,17 +582,16 @@ export class PartnerAnalyticsService {
         .limit(15)
         .exec(),
     ]);
-    // Hospitals also take bills at their own desk, often split across methods.
+    // Bills taken at the organisation's own desk, often split across methods.
     const hospital = actor.orgType === OrgType.HOSPITAL;
-    const [desk, deskRecent]: BillPaymentRow[][] = hospital
-      ? await Promise.all([
-          this.billPayments.since(
-            providerId,
-            since < monthStart ? since : monthStart,
-          ),
-          this.billPayments.latest(providerId, 15),
-        ])
-      : [[], []];
+    const [desk, deskRecent]: BillPaymentRow[][] = await Promise.all([
+      this.billPayments.since(
+        providerId,
+        since < monthStart ? since : monthStart,
+      ),
+      this.billPayments.latest(providerId, 15),
+    ]);
+    const kept = (p: BillPaymentRow) => p.total - (p.refunded ?? 0);
     const sumSince = (d: Date) =>
       round2(
         paid
@@ -600,7 +599,7 @@ export class PartnerAnalyticsService {
           .reduce((s, t) => s + t.amount, 0) +
           desk
             .filter((p) => p.receivedAt >= d)
-            .reduce((s, p) => s + p.total, 0),
+            .reduce((s, p) => s + kept(p), 0),
       );
     // Each share of a split bill counts under its own method, so the ledger adds up per method.
     const byMethod = new Map<
@@ -625,6 +624,9 @@ export class PartnerAnalyticsService {
     const deskInWindow = desk.filter((p) => p.receivedAt >= since);
     for (const p of deskInWindow)
       for (const part of p.parts) addMethod(part.method, 'desk', part.amount);
+    for (const p of deskInWindow)
+      for (const back of p.refunds ?? [])
+        addMethod(back.method, 'desk', -back.amount);
     const daily = Array.from({ length: days }, (_, i) => ({
       date: new Date(since.getTime() + i * DAY).toISOString().slice(0, 10),
       amount: 0,
@@ -636,7 +638,7 @@ export class PartnerAnalyticsService {
     }
     for (const p of desk) {
       const d = dailyBy.get(p.receivedAt.toISOString().slice(0, 10));
-      if (d) d.amount = round2(d.amount + p.total);
+      if (d) d.amount = round2(d.amount + kept(p));
     }
     const status = (s: TransactionStatus) =>
       all.find((a) => a._id === String(s));
@@ -733,7 +735,7 @@ export class PartnerAnalyticsService {
       desk: hospital
         ? {
             receipts: deskInWindow.length,
-            total: round2(deskInWindow.reduce((s, p) => s + p.total, 0)),
+            total: round2(deskInWindow.reduce((s, p) => s + kept(p), 0)),
             onCredit: round2(
               deskInWindow
                 .flatMap((p) => p.parts)

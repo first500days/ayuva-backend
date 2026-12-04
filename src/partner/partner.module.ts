@@ -297,6 +297,7 @@ import {
 import { PartnerCaseFileService } from './hospital/partner-case-file.service';
 import { PartnerVisitsService } from './visits/partner-visits.service';
 import { PartnerErCardService } from './hospital/partner-er-card.service';
+import { PartnerPharmacySalesService } from './hospital/partner-pharmacy-sales.service';
 import {
   EmergencyContact,
   EmergencyContactSchema,
@@ -440,6 +441,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerCaseFileService,
     PartnerVisitsService,
     PartnerErCardService,
+    PartnerPharmacySalesService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,

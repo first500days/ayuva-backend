@@ -120,6 +120,10 @@ export class PartnerBillPaymentsService {
     if (!payment) throw new NotFoundException('Receipt not found');
     if (payment.voidedAt)
       throw new BadRequestException('This receipt is already void');
+    if (payment.refunded)
+      throw new BadRequestException(
+        'Money was already refunded on this receipt. Refund the rest instead',
+      );
     payment.voidedAt = new Date();
     payment.voidedByName = actor.member.fullName;
     payment.voidReason = dto.reason.trim();
@@ -130,6 +134,57 @@ export class PartnerBillPaymentsService {
     });
     this.live.publish(actor.provider._id, 'billing');
     return this.row(payment.toObject());
+  }
+
+  /** Gives money back against a receipt, never more than was taken. */
+  async refund(
+    actor: PartnerActor,
+    id: string,
+    r: { amount: number; method: DeskPaymentMethod; reason: string },
+  ): Promise<string> {
+    const amount = money(r.amount);
+    const refundNo = `RFD-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const payment = Types.ObjectId.isValid(id)
+      ? await this.paymentModel.findOneAndUpdate(
+          {
+            _id: id,
+            providerId: actor.provider._id,
+            voidedAt: null,
+            // Checked in the same write, so two refunds can't overshoot together.
+            $expr: {
+              $lte: [
+                { $add: [{ $ifNull: ['$refunded', 0] }, amount] },
+                { $add: ['$total', 0.001] },
+              ],
+            },
+          },
+          {
+            $inc: { refunded: amount },
+            $push: {
+              refunds: {
+                refundNo,
+                amount,
+                method: r.method,
+                reason: r.reason,
+                at: new Date(),
+                byName: actor.member.fullName,
+              },
+            },
+          },
+          { returnDocument: 'after' },
+        )
+      : null;
+    if (!payment)
+      throw new BadRequestException(
+        'That is more than is left on this receipt, or the receipt is void',
+      );
+    await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
+      refund: refundNo,
+      amount,
+      reason: r.reason,
+    });
+    this.live.publish(actor.provider._id, 'billing');
+    return refundNo;
   }
 
   /** Receipts in force received since `from`. */
@@ -175,6 +230,15 @@ export class PartnerBillPaymentsService {
       createdAt: (p.createdAt ?? p.receivedAt).toISOString(),
       recordedByName: p.recordedByName ?? null,
       voidReason: p.voidReason ?? null,
+      refunded: p.refunded ?? 0,
+      refunds: (p.refunds ?? []).map((r) => ({
+        refundNo: r.refundNo,
+        amount: r.amount,
+        method: r.method,
+        reason: r.reason,
+        at: r.at.toISOString(),
+        byName: r.byName ?? null,
+      })),
     };
   }
 

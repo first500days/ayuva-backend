@@ -1,3 +1,4 @@
+import type { DispenseDocument } from '../hospital/schemas/dispense.schema';
 import type { AppointmentDocument } from '../../core/appointments/schemas/appointment.schema';
 import type { VisitView } from '../visits/visit-view';
 import { Injectable, Logger } from '@nestjs/common';
@@ -625,6 +626,125 @@ export class PartnerDocumentsService {
     return this.foot(pdf, provider)
       .footer('Interpretation is for your doctor.')
       .build();
+  }
+
+  /** A pharmacy hand-over as an itemised bill. MRP includes GST. */
+  pharmacyBillPdf(
+    d: DispenseDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const rs = (n = 0) => `Rs. ${n.toFixed(2)}`;
+    const lines = d.lines.filter((l) => l.quantity > 0);
+    const back = lines.reduce(
+      (n, l) => n + ((l.total ?? 0) * (l.returned ?? 0)) / l.quantity,
+      0,
+    );
+    const pdf = this.head(
+      new PdfBuilder({ title: `Pharmacy bill ${d.dispenseNo}` }),
+      provider,
+      brand,
+      { label: 'Pharmacy bill', right: d.dispenseNo },
+    )
+      .keyValues(
+        [
+          ['Patient', d.patientName],
+          ['Prescription', d.rxNumber],
+          ['Date', fmtDateTime(d.createdAt)],
+          [
+            'Paid',
+            d.billedTo === 'ward'
+              ? 'On the ward bill'
+              : (d.receiptNo ?? 'Not billed'),
+          ],
+        ],
+        2,
+      )
+      .heading('Medicines')
+      .table(
+        [
+          { header: 'Medicine', width: 0.34 },
+          { header: 'Batch', width: 0.18 },
+          { header: 'Expiry', width: 0.12 },
+          { header: 'Qty', width: 0.1, align: 'right' },
+          { header: 'GST', width: 0.1, align: 'right' },
+          { header: 'Amount', width: 0.16, align: 'right' },
+        ],
+        lines.map((l) => [
+          l.itemName ?? l.medicine,
+          l.batches.map((b) => b.batchNo).join(', '),
+          l.batches
+            .map((b) => (b.expiryDate ? b.expiryDate.toISOString().slice(0, 7) : '—'))
+            .join(', '),
+          String(l.quantity),
+          `${l.taxPct ?? 0}%`,
+          rs(l.total),
+        ]),
+      )
+      .keyValues(
+        [
+          ['GST included', rs(lines.reduce((n, l) => n + (l.tax ?? 0), 0))],
+          ['Total', rs(d.amount)],
+          ...(back > 0
+            ? ([
+                ['Returned', rs(back)],
+                ['Net', rs(d.amount - back)],
+              ] as [string, string][])
+            : []),
+        ],
+        2,
+      );
+    return pdf
+      .footer('Issued by the hospital pharmacy via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** The Schedule H1 and X register, one row per medicine handed over. */
+  controlledRegisterPdf(
+    rows: {
+      at: string;
+      rxNumber: string;
+      medicine: string;
+      schedule: string;
+      batches: string;
+      quantity: number;
+      patientName: string;
+      patientIdSeen: string;
+      doctorName: string;
+      doctorRegistration: string;
+      byName: string;
+    }[],
+    period: string,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const pdf = this.head(
+      new PdfBuilder({ title: 'Controlled drugs register' }),
+      provider,
+      brand,
+      { label: 'Controlled drugs register', right: period },
+    );
+    if (!rows.length) pdf.text('Nothing dispensed in this period.');
+    else
+      pdf.table(
+        [
+          { header: 'Date', width: 0.14 },
+          { header: 'Medicine, batch', width: 0.24 },
+          { header: 'Qty', width: 0.07, align: 'right' },
+          { header: 'Patient, ID seen', width: 0.2 },
+          { header: 'Doctor, reg. no.', width: 0.2 },
+          { header: 'Given by', width: 0.15 },
+        ],
+        rows.map((r) => [
+          fmtDateTime(new Date(r.at)),
+          `${r.medicine} (${r.schedule}), ${r.batches}`,
+          String(r.quantity),
+          `${r.patientName}, ${r.patientIdSeen}`,
+          `${r.doctorName}, ${r.doctorRegistration}`,
+          r.byName,
+        ]),
+      );
+    return pdf.footer('Controlled drugs register.').build();
   }
 
   /** One outpatient visit on paper: who, vitals, complaint, and the doctor's note once signed. */
