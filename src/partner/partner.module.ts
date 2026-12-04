@@ -258,6 +258,12 @@ import { StowController } from './lab/stow/stow.controller';
 import { TrendLink, TrendLinkSchema } from './lab/schemas/trend-link.schema';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
+import {
+  PublicScansController,
+  ScanInvitesController,
+} from './lab/scan-invites.controller';
+import { ScanInvitesService } from './lab/scan-invites.service';
+import { ScanInvite, ScanInviteSchema } from './lab/schemas/scan-invite.schema';
 import { PublicTrendsController } from './lab/public-trends.controller';
 import {
   LisIngestController,
@@ -392,6 +398,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: FhirConnection.name, schema: FhirConnectionSchema },
       { name: AnalyserMessage.name, schema: AnalyserMessageSchema },
       { name: TrendLink.name, schema: TrendLinkSchema },
+      { name: ScanInvite.name, schema: ScanInviteSchema },
       { name: HealthProfile.name, schema: HealthProfileSchema },
       { name: Medication.name, schema: MedicationSchema },
       { name: PartnerMonitor.name, schema: PartnerMonitorSchema },
@@ -436,6 +443,8 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     LisIngestController,
     StowController,
     PublicTrendsController,
+    ScanInvitesController,
+    PublicScansController,
     PartnerDicomwebController,
     PartnerTelemetryController,
     PartnerCaseFileController,
@@ -452,6 +461,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerAfterRxService,
     PartnerLabCounterService,
     PartnerImagingReportService,
+    ScanInvitesService,
     PartnerConsentsService,
     PatientMedicinesService,
     PartnerContextService,
