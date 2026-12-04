@@ -124,6 +124,10 @@ export class Appointment {
   @Prop()
   department?: string;
 
+  // What the patient is coming for, e.g. the test they picked.
+  @Prop({ trim: true, maxlength: 120 })
+  reason?: string;
+
   createdAt?: Date;
 }
 

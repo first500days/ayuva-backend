@@ -207,6 +207,7 @@ export class PartnerRecordsService {
         assignedMemberId: a.assignedMemberId?.toString() ?? null,
         assignedName: a.assignedName ?? null,
         department: a.department ?? null,
+        reason: a.reason ?? null,
         arrivedAt: a.arrivedAt?.toISOString() ?? null,
         visitType: a.visitType ?? null,
         walkIn: !!a.walkIn,

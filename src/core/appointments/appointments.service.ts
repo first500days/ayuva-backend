@@ -99,6 +99,7 @@ export class AppointmentsService {
         patientId: userId,
         providerId: dto.providerId,
         slotId: slot.id,
+        ...(dto.reason && { reason: dto.reason }),
         // Partners who require approval get a REQUESTED booking to accept/reject (Partner Portal P05).
         status: provider.requiresApproval
           ? AppointmentStatus.REQUESTED
